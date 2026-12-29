@@ -1,13 +1,14 @@
 # The spinelfs Ruby API
 
-**Design proposal.** The examples describe the planned API. The
-[current prototype](development.md) still defines its two files in
-[`Request`](../request.rb).
+This document describes the read-only API and the boundary between
+[application objects](../spinelfs/model.rb) and the [FUSE session](../spinelfs/session.rb).
+See the [README](../README.md) for the Linux build and mount instructions.
 
 ## Mount a directory of Ruby objects
 
-Build a filesystem by assigning objects to names in a directory. This is how
-an application would reproduce the existing `/hello` and `/world` example.
+Build a filesystem by assigning objects to names in a directory. To try
+this example in the checkout, save it as `bin/demo.rb`, run `spin build demo`
+and pass an empty mount point to `build/bin/demo`.
 
 ```ruby
 require "spinelfs"
@@ -19,9 +20,10 @@ root["world"] = SpinelFS::StringFile.new("World from Spinel!\n")
 SpinelFS.mount(root, at: ARGV.fetch(0))
 ```
 
-The first version targets one read-only mount per process on 64-bit Linux.
-Build the directory tree before mounting it. Names and inode numbers stay
-fixed for the session, but a file can produce different data on each open.
+SpinelFS supports one read-only mount per process on 64-bit Linux. Build
+the directory tree before mounting it. Mounting seals the directory entries.
+Names and inode numbers stay fixed for the session, but a file can produce
+different data on each open.
 
 ### Names belong to directories
 
@@ -52,8 +54,8 @@ the enumeration order stable across partial reads. A missing name returns
 `nil`. The library supplies `.` and `..`.
 
 Two distinct file objects with identical contents have distinct inodes.
-Giving the *same* file object two names would express a hard link. Supporting
-that case requires counting directory entries for `nlink` and is deferred.
+Giving the *same* file object two names would express a hard link. The
+current implementation rejects repeated nodes and cycles at mount time.
 
 ### Implement a file with positional reads
 
@@ -82,6 +84,8 @@ Sizes, lengths and offsets count bytes. Return at most `length` bytes, with
 an empty string at or beyond EOF. For string data, use `bytesize` and
 `byteslice`. Each request carries its own offset, so reads need no shared
 cursor. The default permissions are `0444` for files and `0555` for directories.
+Override `permissions` or return a `SpinelFS::Stat.new(permissions, size)`
+from `stat` to supply both attributes together.
 
 ## Give each open its own state
 
@@ -131,6 +135,9 @@ end
 ```
 
 The application can test this behavior directly in Ruby without a mount.
+Use `require "spinelfs/model"` and run the examples with `ruby -I.` or
+`spinel -I. -E` from the project root. The [model tests](../test/model.rb)
+include a complete example.
 
 ```ruby
 status = String.new("idle\n")
@@ -203,35 +210,35 @@ RELEASEDIR  DirectoryHandle#releasedir -> DirectoryHandle#close
 and packs only complete entries into the reply buffer. A future implementation
 could snapshot entries at `opendir` if the tree becomes mutable.
 
-## Integration with the prototype
+## How the library handles requests
 
-- **Session and inodes.** At mount time, the `Session` builds an `InodeTable`
+- **Session and inodes.** At mount time, the `Session` builds an [`InodeTable`](../spinelfs/tables.rb)
   that assigns numbers by object identity and retains nodes until unmount.
-  Reserve inode 1 for the root. Keep the sample's inode numbers 2 and 3
-  for `hello` and `world`.
+  Inode 1 is the root. The sample assigns 2 and 3 to `hello` and `world`.
   Fixed nodes survive `forget`, which still requires `fuse_reply_none`.
 - **Open handles.** One `HandleTable` retains both file and directory handles.
-  Return each handle's integer ID in `fi->fh`. [The C shim](../shim.c) and
-  [FFI declarations](../fuse.rb) need to pass this ID by value for reads,
-  directory reads and releases, and support `opendir` and `releasedir`.
-  Never retain a pointer to `fuse_file_info` or the receive buffer. Retire a
-  handle on release or if the open reply fails. Clean up any outstanding
-  handles during shutdown.
-- **Replies and errors.** `Request` translates a missing child to `ENOENT`
+  [The C shim](../shim.c) returns each handle's integer ID in `fi->fh`.
+  Subsequent reads and releases pass this ID by value through the
+  [FFI declarations](../fuse.rb). Ruby never retains a pointer to
+  `fuse_file_info` or the receive buffer. The table retires a handle on
+  release or if the open reply fails, and closes outstanding handles at
+  shutdown.
+- **Replies and errors.** [`Request`](../request.rb) translates a missing child to `ENOENT`
   and an exception such as `Errno::EACCES` to its errno. Unexpected
-  `StandardError` exceptions before a reply produce `EIO`. Keep
-  `Request#take` as the single point that consumes `fuse_req_t`, even when
-  a reply fails.
-- **Concurrency.** Keep the [receiver and two Ruby workers](../bin/spinelfs.rb).
-  Protect shared table updates and release locks before invoking application
-  methods. Stop receiving, drain the queue and join both workers before
+  `StandardError` exceptions before a reply produce `EIO`. `Request#take`
+  consumes `fuse_req_t` once, even when a reply fails.
+- **Concurrency.** Two Ruby workers can call application methods concurrently.
+  The library releases the handle table lock before calling those methods.
+  Applications must synchronize access to their own mutable state. Shutdown
+  stops the receiver, drains the queue and joins both workers before
   destroying the session.
 
-The [integration test](../test/integration.py) must still show that, with
+The [integration test](../test/integration.py) verifies that even with
 `SPINEL_WORKERS=1`, the Ruby handler for `/world` runs and its client finishes
-while the first read of `/hello` remains suspended. Keep `direct_io` for that
-test. Also test two independent opens of one file, partial directory reads
-across multiple requests and cleanup after both kinds of release.
+while the first read of `/hello` remains suspended. File opens use `direct_io`
+to bypass the page cache. A [second filesystem](../test/fixtures/mount.rb)
+exercises independent opens, partial directory reads, and error handling.
+The [table tests](../test/tables.rb) cover both kinds of release.
 
 ### Later extensions
 

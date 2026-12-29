@@ -37,6 +37,34 @@ def check_io(mount):
             raise AssertionError(f"unexpected success opening {name} with flags {flags}")
 
 
+def check_fixture(mount):
+    # The entries span several 4 KiB readdir buffers. Catch skipped or repeated names.
+    many = mount / "many"
+    assert sorted(os.listdir(many)) == sorted(f"entry-{i}" for i in range(512))
+    assert mount.stat().st_nlink == 3 and many.stat().st_nlink == 2
+    last = many / "entry-511"
+    assert last.stat().st_ino != (many / "entry-0").stat().st_ino
+    assert last.stat().st_size == 4 and last.read_bytes() == b"a\0\xffz"
+
+    version = mount / "version"
+    assert version.stat().st_mode & 0o777 == 0o400
+    with version.open("rb", buffering=0) as first:
+        assert first.read(1) == b"v"
+        with version.open("rb", buffering=0) as second:
+            assert second.read(2) == b"v2"
+            assert os.pread(first.fileno(), 2, 0) == b"v1"
+        assert first.read(1) == b"1"
+
+    with (mount / "errors").open("rb", buffering=0) as f:
+        for offset, expected in enumerate((errno.EACCES, errno.EIO)):
+            try:
+                os.pread(f.fileno(), 1, offset)
+            except OSError as e:
+                assert e.errno == expected, (offset, e)
+            else:
+                raise AssertionError(f"unexpected read success at {offset}")
+
+
 def integration(gate):
     mount = gate / "mnt"
     mount.mkdir()
@@ -127,6 +155,17 @@ def integration(gate):
         assert blocked.returncode != 0 and not output
         assert not mounted()
         print("SIGTERM while gated unmounted the filesystem and stopped both workers")
+
+        server = start("./build/bin/fixture", mount, env=env)
+        wait_for("fixture mount", mounted, server)
+        result(start(sys.executable, __file__, "--fixture", mount))
+        # Linux may issue RELEASE asynchronously. Require both before unmount.
+        for version in (1, 2):
+            wait_for(f"close v{version}", (gate / f"closed-{version}").exists, server)
+        result(start("fusermount3", "-u", mount))
+        result(server)
+        assert not mounted()
+        print("partial readdir, binary data, independent opens, release and errno passed")
     finally:
         release.touch()
         for child in children:
@@ -145,6 +184,8 @@ if __name__ == "__main__":
         raise RuntimeError("Tests require Python assertions enabled")
     if sys.argv[1:2] == ["--io"]:
         check_io(Path(sys.argv[2]))
+    elif sys.argv[1:2] == ["--fixture"]:
+        check_fixture(Path(sys.argv[2]))
     else:
         signal.signal(signal.SIGTERM, lambda sig, frame: sys.exit(128 + sig))
         integration(Path(tempfile.mkdtemp(prefix="spinelfs-", dir="/tmp")))

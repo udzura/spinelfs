@@ -8,58 +8,69 @@ _Static_assert(sizeof(long) == sizeof(fuse_ino_t) && sizeof(long) == sizeof(off_
                "spinelfs requires 64-bit Linux");
 
 typedef void (*dispatch_fn)(const char *, const void *, long, const char *,
-                            int, size_t, long);
+                            int, size_t, long, long);
 static dispatch_fn dispatch;
 
 static void lookup(fuse_req_t req, fuse_ino_t parent, const char *name)
 {
-    dispatch("lookup", req, parent, name, 0, 0, 0);
+    dispatch("lookup", req, parent, name, 0, 0, 0, 0);
 }
 
 static void getattr(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi)
 {
-    dispatch("getattr", req, ino, "", 0, 0, 0);
+    dispatch("getattr", req, ino, "", 0, 0, 0, fi ? (long)fi->fh : 0);
+}
+
+static void opendir_cb(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi)
+{
+    dispatch("opendir", req, ino, "", fi->flags, 0, 0, 0);
 }
 
 static void readdir_cb(fuse_req_t req, fuse_ino_t ino, size_t size, off_t off,
                        struct fuse_file_info *fi)
 {
-    dispatch("readdir", req, ino, "", 0, size, off);
+    dispatch("readdir", req, ino, "", 0, size, off, (long)fi->fh);
+}
+
+static void releasedir_cb(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi)
+{
+    dispatch("releasedir", req, ino, "", 0, 0, 0, (long)fi->fh);
 }
 
 static void open_cb(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi)
 {
-    dispatch("open", req, ino, "", fi->flags, 0, 0);
+    dispatch("open", req, ino, "", fi->flags, 0, 0, 0);
 }
 
 static void read_cb(fuse_req_t req, fuse_ino_t ino, size_t size, off_t off,
                     struct fuse_file_info *fi)
 {
-    dispatch("read", req, ino, "", 0, size, off);
+    dispatch("read", req, ino, "", 0, size, off, (long)fi->fh);
 }
 
 static void write_cb(fuse_req_t req, fuse_ino_t ino, const char *data,
                      size_t size, off_t off, struct fuse_file_info *fi)
 {
-    dispatch("write", req, ino, "", 0, size, off);
+    dispatch("write", req, ino, "", 0, size, off, (long)fi->fh);
 }
 
 static void release(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi)
 {
-    dispatch("release", req, ino, "", 0, 0, 0);
+    dispatch("release", req, ino, "", 0, 0, 0, (long)fi->fh);
 }
 
 static void forget(fuse_req_t req, fuse_ino_t ino, uint64_t nlookup)
 {
-    dispatch("forget", req, ino, "", 0, 0, 0);
+    dispatch("forget", req, ino, "", 0, 0, 0, 0);
 }
 
 void *sf_session_new(const char *options, dispatch_fn callback)
 {
     static const struct fuse_lowlevel_ops ops = {
-        .lookup = lookup, .getattr = getattr, .readdir = readdir_cb,
+        .lookup = lookup, .getattr = getattr, .forget = forget,
+        .opendir = opendir_cb, .readdir = readdir_cb, .releasedir = releasedir_cb,
         .open = open_cb, .read = read_cb, .write = write_cb,
-        .release = release, .forget = forget,
+        .release = release,
     };
     char *argv[] = { "spinelfs", "-o", (char *)options, NULL };
     struct fuse_args args = FUSE_ARGS_INIT(3, argv);
@@ -91,9 +102,9 @@ int sf_reply_stat(fuse_req_t req, int entry, long ino, int mode, int links,
     return entry ? fuse_reply_entry(req, &e) : fuse_reply_attr(req, &e.attr, 0);
 }
 
-int sf_reply_open(fuse_req_t req, int direct_io)
+int sf_reply_open(fuse_req_t req, int direct_io, long fh)
 {
-    struct fuse_file_info fi = { .direct_io = direct_io };
+    struct fuse_file_info fi = { .direct_io = direct_io, .fh = (uint64_t)fh };
     return fuse_reply_open(req, &fi);
 }
 

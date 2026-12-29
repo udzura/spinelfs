@@ -3,10 +3,22 @@
 Spinel でコンパイルした Ruby から libfuse 3 の Low-level API を使う、Linux 向けの実験です。
 Ruby がセッション FD を待ち、リクエストを受信し、2 本の Ruby `Thread` に応答を任せます。
 
-**OS ワーカーが 1 本でも、`/hello` の READ を保留したまま、別プロセスが `/world` を最後まで読めました。**
-[統合テスト](test/integration.py)では、どちらの READ も Ruby のハンドラに到達したことを確認します。
+**OS ワーカーが 1 本でも、`/hello` の READ を保留したまま、別プロセスが `/world` を最後まで読めること**を
+[統合テスト](test/integration.py)で確認します。
 
-実装を変更する際は、[開発メモ](docs/development.md)にあるリクエストの流れ、Ruby と C の役割分担、次の検証案を参照してください。
+## Ruby API
+
+`Directory` に名前とノードを登録し、ルートディレクトリを `SpinelFS.mount` に渡します。
+[サンプル](bin/spinelfs.rb)からテスト用の待機処理を省くと、次のようになります。
+
+```ruby
+require "spinelfs"
+
+root = SpinelFS::Directory.new
+root["hello"] = SpinelFS::StringFile.new("Hello from Spinel!\n")
+root["world"] = SpinelFS::StringFile.new("World from Spinel!\n")
+SpinelFS.mount(root, at: ARGV.fetch(0))
+```
 
 | パス | inode | モード | 内容 |
 | --- | ---: | --- | --- |
@@ -14,11 +26,15 @@ Ruby がセッション FD を待ち、リクエストを受信し、2 本の Ru
 | `/hello` | 2 | `0444` | `Hello from Spinel!\n` |
 | `/world` | 3 | `0444` | `World from Spinel!\n` |
 
+独自のファイルは `SpinelFS::File` を継承し、`size` と `pread(length, offset)` を実装します。
+開くたびに異なる状態を持たせる場合は、`open` で専用の `Handle` を返します。
+コード例は [The spinelfs Ruby API](docs/ruby-api.md)（英語）、内部の処理の流れは[開発メモ](docs/development.md)を参照してください。
+
 ## ビルド
 
 検証にはホストのディレクトリを共有しない Lima VM を使いました。
 Ubuntu 26.04.1 LTS、Linux 7.0.0-38-generic aarch64、3 vCPU、GCC 15.2.0、glibc 2.43、
-libfuse **3.18.2**、[Spinel `8aad76f4e3852079d09d818bd2c99af711e49a78`](https://github.com/matz/spinel/tree/8aad76f4e3852079d09d818bd2c99af711e49a78) で確認しています。
+libfuse **3.18.2**、[Spinel `8aad76f4e3852079d09d818bd2c99af711e49a78`](https://github.com/matz/spinel/tree/8aad76f4e3852079d09d818bd2c99af711e49a78) で確認しました。
 
 以下は隔離した Ubuntu VM 内で実行します。一般ユーザーで `/dev/fuse` を読み書きでき、
 `fusermount3` によるマウントが許可されている環境が必要です。
@@ -74,9 +90,11 @@ rmdir /tmp/spinelfs-mnt
 ## 並行性の再現
 
 ```sh
-make test   # spin build の後、SPINEL_WORKERS=1 と 3 で実行
+make unit   # マウントせず、Ruby と Spinel で単体テスト
+make test   # ビルド、make unit、make fixture の後、SPINEL_WORKERS=1 と 3 で統合テスト
 
-# 片方ずつ実行する場合
+# 統合テストを片方ずつ実行する場合
+make build fixture
 SPINEL_WORKERS=1 python3 test/integration.py
 SPINEL_WORKERS=3 python3 test/integration.py
 
@@ -94,27 +112,32 @@ SPINEL_GC_STRESS=2 SPINEL_WORKERS=3 python3 test/integration.py
 各待機の上限は 10 秒です。失敗時にもゲートを開き、子プロセスを回収し、残ったマウントを解除します。
 通常のアンマウントに加え、再マウントして READ を止めたまま SIGTERM を送るケースも試します。
 
+`ls`、`stat`、`cat`、`pread` の途中読み・末尾を越す読み・EOF、
+存在しないファイルの `ENOENT`、書き込み用オープンと新規作成の `EROFS` も確認します。
+
+`make fixture` は[テスト用のファイルシステム](test/fixtures/mount.rb)を `build/bin/fixture` にビルドします。
+統合テストではこれを別途マウントし、512 件のディレクトリエントリの分割読み出し、バイナリデータの読み出し、例外から errno への変換を確認します。
+同じファイルを 2 回開き、それぞれが開いたときの内容を読めること、両ハンドルの `close` が呼ばれることも確認します。
+
 ### 確認結果
 
 | `SPINEL_WORKERS` | A と B の READ | 観測したこと |
 | ---: | --- | --- |
 | 1 | 同じ TID | A が待機中に同じ OS スレッドで B が完了した |
-| 3 | 異なる TID | メインのほかに 2 本の OS スレッドがそれぞれの READ を処理した |
+| 3 | 異なる TID | 別々の OS スレッドがそれぞれの READ を処理した |
 
 両設定で各 12 回連続で成功し、`SPINEL_GC_STRESS=2` でも成功しました。
-比較のため一時的に Ruby の処理スレッドを 1 本に減らすと、B は READ に到達できずタイムアウトしました。
+初期プロトタイプでは、比較のため一時的に Ruby の処理スレッドを 1 本に減らすと、B は READ に到達できずタイムアウトしました。
 このテストで示せるのは待機中の並行処理と OS スレッドの割り当てです。複数コアで CPU 処理が同時に進むかは未計測です。
-
-`ls`、`stat`、`cat`、`pread` の途中読み・末尾を越す読み・EOF、
-存在しないファイルの `ENOENT`、書き込み用オープンと新規作成の `EROFS` も確認します。
 
 ## 実装と寿命の管理
 
-- [bin/spinelfs.rb](bin/spinelfs.rb) が `fuse_session_new` のラッパー、`fuse_session_mount`、`fuse_session_fd` を順に呼びます。FD は `IO.for_fd(..., autoclose: false)` で監視し、`O_NONBLOCK` を設定します。`wait_readable(0.1)` で Spinel のスケジューラに待機を任せ、readable のときだけ `fuse_session_receive_buf` と `fuse_session_process_buf` を呼びます。`EAGAIN` と `EINTR` は再試行します。
+- [Session](spinelfs/session.rb) が `fuse_session_new` のラッパー、`fuse_session_mount`、`fuse_session_fd` を順に呼びます。FD は `IO.for_fd(..., autoclose: false)` で監視し、`O_NONBLOCK` を設定します。`wait_readable(0.1)` で Spinel のスケジューラに待機を任せ、readable のときだけ `fuse_session_receive_buf` と `fuse_session_process_buf` を呼びます。`EAGAIN` と `EINTR` は再試行します。
+- [InodeTable と HandleTable](spinelfs/tables.rb) が[ノードとハンドル](spinelfs/model.rb)を保持します。inode 番号はマウント時にノードごとに割り当てます。`open` / `opendir` ごとに発行した ID を `fi->fh` に設定し、`release` / `releasedir` でハンドルを解放します。
 - [fuse.rb](fuse.rb) が FFI 宣言、[shim.c](shim.c) がコールバック登録、構造体とバッファの操作を担当します。`fuse_session_loop` / `fuse_session_loop_mt` は使いません。コールバックは `process_buf` の呼び出し元で同期的に実行されます。`blocking: true` は呼び出した OS ワーカーを占有し、`offload: true` は通常の `ffi_callback` と併用できないため、どちらも使いません。
-- 受信側だけが `fuse_buf` を再利用します。名前は Spinel の `:str` コールバックがコピーし、`fi->flags`、サイズ、オフセットは値で渡します。Ruby の `SizedQueue` が [Request](request.rb) とその文字列を保持します。上限の 32 件に達すると、空きができるまで送信側が待ちます。
-- コールバックを越えて使う要求固有のポインタは `fuse_req_t` だけです。これは GC 管理外で、ワーカー 1 本が取り出し、`Request#take` を通して一度だけ応答します。応答が失敗しても再送しません。応答前のハンドラ例外には `EIO`、固定 inode の `forget` には `fuse_reply_none` を使います。
-- INT / TERM は専用の `Queue` を閉じて停止を通知します。FD 待機は最長 100 ms で停止を再確認します。受信終了後にジョブキューを閉じ、残りの応答と両スレッドの `join` を済ませてからアンマウントし、セッションを破棄します。
+- 受信側だけが `fuse_buf` を再利用します。名前は Spinel の `:str` コールバックがコピーし、`fi->flags`、`fi->fh`、サイズ、オフセットは値で渡します。Ruby の `SizedQueue` が [Request](request.rb) とその文字列を保持します。上限の 32 件に達すると、空きができるまで送信側が待ちます。
+- コールバックを越えて使う要求固有のポインタは `fuse_req_t` だけです。これは GC 管理外で、ワーカー 1 本が取り出し、`Request#take` を通して一度だけ応答します。応答が失敗しても再送しません。応答前の `SystemCallError` にはその errno、その他の `StandardError` には `EIO`、固定 inode の `forget` には `fuse_reply_none` を使います。
+- INT / TERM は専用の `Queue` を閉じて停止を通知します。FD 待機は最長 100 ms で停止を再確認します。受信終了後にジョブキューを閉じ、残りの応答と両スレッドの `join` を済ませ、残ったハンドルを解放してからアンマウントし、セッションを破棄します。
 
 ## 範囲と未検証事項
 
