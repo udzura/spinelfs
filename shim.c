@@ -1,0 +1,105 @@
+// Low-level libfuse ABI bridge for one session. Never retain an argument
+// belonging to the receive buffer or a pointer to a fuse_file_info.
+#define FUSE_USE_VERSION 35
+#include <fuse3/fuse_lowlevel.h>
+#include <stdlib.h>
+
+_Static_assert(sizeof(long) == sizeof(fuse_ino_t) && sizeof(long) == sizeof(off_t),
+               "spinelfs requires 64-bit Linux");
+
+typedef void (*dispatch_fn)(const char *, const void *, long, const char *,
+                            int, size_t, long);
+static dispatch_fn dispatch;
+
+static void lookup(fuse_req_t req, fuse_ino_t parent, const char *name)
+{
+    dispatch("lookup", req, parent, name, 0, 0, 0);
+}
+
+static void getattr(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi)
+{
+    dispatch("getattr", req, ino, "", 0, 0, 0);
+}
+
+static void readdir_cb(fuse_req_t req, fuse_ino_t ino, size_t size, off_t off,
+                       struct fuse_file_info *fi)
+{
+    dispatch("readdir", req, ino, "", 0, size, off);
+}
+
+static void open_cb(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi)
+{
+    dispatch("open", req, ino, "", fi->flags, 0, 0);
+}
+
+static void read_cb(fuse_req_t req, fuse_ino_t ino, size_t size, off_t off,
+                    struct fuse_file_info *fi)
+{
+    dispatch("read", req, ino, "", 0, size, off);
+}
+
+static void write_cb(fuse_req_t req, fuse_ino_t ino, const char *data,
+                     size_t size, off_t off, struct fuse_file_info *fi)
+{
+    dispatch("write", req, ino, "", 0, size, off);
+}
+
+static void release(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi)
+{
+    dispatch("release", req, ino, "", 0, 0, 0);
+}
+
+static void forget(fuse_req_t req, fuse_ino_t ino, uint64_t nlookup)
+{
+    dispatch("forget", req, ino, "", 0, 0, 0);
+}
+
+void *sf_session_new(const char *options, dispatch_fn callback)
+{
+    static const struct fuse_lowlevel_ops ops = {
+        .lookup = lookup, .getattr = getattr, .readdir = readdir_cb,
+        .open = open_cb, .read = read_cb, .write = write_cb,
+        .release = release, .forget = forget,
+    };
+    char *argv[] = { "spinelfs", "-o", (char *)options, NULL };
+    struct fuse_args args = FUSE_ARGS_INIT(3, argv);
+    dispatch = callback;
+    struct fuse_session *se = fuse_session_new(&args, &ops, sizeof(ops), NULL);
+    fuse_opt_free_args(&args);
+    return se;
+}
+
+void *sf_buf_new(void)
+{
+    return calloc(1, sizeof(struct fuse_buf));
+}
+
+void sf_buf_free(struct fuse_buf *buf)
+{
+    free(buf->mem);
+    free(buf);
+}
+
+int sf_reply_stat(fuse_req_t req, int entry, long ino, int mode, int links,
+                  long size, int uid, int gid)
+{
+    struct fuse_entry_param e = {
+        .ino = ino,
+        .attr = { .st_ino = ino, .st_mode = mode, .st_nlink = links,
+                  .st_size = size, .st_uid = uid, .st_gid = gid },
+    };
+    return entry ? fuse_reply_entry(req, &e) : fuse_reply_attr(req, &e.attr, 0);
+}
+
+int sf_reply_open(fuse_req_t req, int direct_io)
+{
+    struct fuse_file_info fi = { .direct_io = direct_io };
+    return fuse_reply_open(req, &fi);
+}
+
+size_t sf_add_direntry(fuse_req_t req, char *buf, size_t capacity, size_t used,
+                       const char *name, long ino, int mode, long next)
+{
+    struct stat st = { .st_ino = ino, .st_mode = mode };
+    return fuse_add_direntry(req, buf + used, capacity - used, name, &st, next);
+}
