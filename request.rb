@@ -30,7 +30,7 @@ class Request
     @req
   end
 
-  def error(number)
+  def status(number)
     Fuse.fuse_reply_err(take, number)
   end
 
@@ -42,24 +42,26 @@ class Request
   end
 
   def lookup
-    return error(Errno::ENOTDIR::Errno) unless @ino == ROOT
+    return status(Errno::ENOTDIR::Errno) unless @ino == ROOT
     case @name
     when "hello" then attributes(HELLO, 1)
     when "world" then attributes(WORLD, 1)
-    else error(Errno::ENOENT::Errno)
+    else status(Errno::ENOENT::Errno)
     end
   end
 
   def readdir
-    return error(Errno::ENOTDIR::Errno) unless @ino == ROOT
-    return error(Errno::EINVAL::Errno) if @offset < 0
+    return status(Errno::ENOTDIR::Errno) unless @ino == ROOT
+    return status(Errno::EINVAL::Errno) if @offset < 0
+    return Fuse.fuse_reply_buf(take, "", 0) if @size == 0
     # Each cookie indexes the next entry. Never return a partial dirent.
     capacity = [@size, 4096].min
     buf = IO::Buffer.new(capacity)
     used = 0
+    inodes = [ROOT, ROOT, HELLO, WORLD]
     [".", "..", "hello", "world"].each_with_index do |name, i|
       next if i < @offset
-      ino = i < 2 ? ROOT : i
+      ino = inodes[i]
       mode = ino == ROOT ? DIRECTORY : REGULAR
       len = Fuse.sf_add_direntry(@req, buf, capacity, used, name, ino, mode, i + 1)
       break if used + len > capacity
@@ -70,8 +72,8 @@ class Request
   end
 
   def read
-    return error(Errno::EISDIR::Errno) if @ino == ROOT
-    return error(Errno::EINVAL::Errno) if @offset < 0
+    return status(Errno::EISDIR::Errno) if @ino == ROOT
+    return status(Errno::EINVAL::Errno) if @offset < 0
     data = contents(@ino).byteslice(@offset, @size) || ""
     Fuse.fuse_reply_buf(take, data, data.bytesize)
   end
@@ -82,20 +84,20 @@ class Request
       Fuse.fuse_reply_none(take)
       return 0
     end
-    return error(Errno::ENOENT::Errno) unless @ino == ROOT || @ino == HELLO || @ino == WORLD
+    return status(Errno::ENOENT::Errno) unless @ino == ROOT || @ino == HELLO || @ino == WORLD
 
     case @op
     when "lookup" then lookup
     when "getattr" then attributes(@ino, 0)
     when "readdir" then readdir
     when "open"
-      return error(Errno::EISDIR::Errno) if @ino == ROOT
-      return error(Errno::EROFS::Errno) unless (@flags & Fcntl::O_ACCMODE) == Fcntl::O_RDONLY
+      return status(Errno::EISDIR::Errno) if @ino == ROOT
+      return status(Errno::EROFS::Errno) unless (@flags & Fcntl::O_ACCMODE) == Fcntl::O_RDONLY
       Fuse.sf_reply_open(take, 1) # direct_io bypasses the page cache
     when "read" then read
-    when "write" then error(Errno::EROFS::Errno)
-    when "release" then error(0)
-    else error(Errno::ENOSYS::Errno)
+    when "write" then status(Errno::EROFS::Errno)
+    when "release" then status(0)
+    else status(Errno::ENOSYS::Errno)
     end
   end
 
@@ -103,7 +105,7 @@ class Request
     result = handle
     warn "#{@op} reply failed: #{result}" if result < 0
   rescue StandardError => e
-    error(Errno::EIO::Errno) unless @replied
+    status(Errno::EIO::Errno) unless @replied
     warn "#{@op}: #{e.message}"
   end
 end
