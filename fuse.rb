@@ -20,3 +20,7 @@ module Fuse
   ffi_func :fuse_reply_err, [:ptr, :int], :int
   ffi_func :fuse_reply_none, [:ptr], :void
 end
+
+module LibC
+  ffi_func :gettid, [], :int
+end

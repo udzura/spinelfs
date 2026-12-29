@@ -71,9 +71,28 @@ class Request
     Fuse.fuse_reply_buf(take, data, used)
   end
 
+  # Test-only rendezvous on a separate filesystem. Each marker identifies
+  # the OS thread that actually entered this READ handler.
+  def wait_at_gate
+    gate = ENV["SPINELFS_GATE"]
+    return true unless gate
+    return true if File.exist?("#{gate}/release")
+    name = @ino == HELLO ? "hello" : "world"
+    marker = "#{gate}/#{name}.entered"
+    File.write(marker, "#{LibC.gettid}\n") unless File.exist?(marker)
+    if @ino == HELLO
+      until File.exist?("#{gate}/release")
+        return false if $stop.closed?
+        sleep 0.01
+      end
+    end
+    true
+  end
+
   def read
     return status(Errno::EISDIR::Errno) if @ino == ROOT
     return status(Errno::EINVAL::Errno) if @offset < 0
+    return status(Errno::EINTR::Errno) unless wait_at_gate
     data = contents(@ino).byteslice(@offset, @size) || ""
     Fuse.fuse_reply_buf(take, data, data.bytesize)
   end
