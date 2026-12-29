@@ -30,6 +30,9 @@ SpinelFS.mount(root, at: ARGV.fetch(0))
 開くたびに異なる状態を持たせる場合は、`open` で専用の `Handle` を返します。
 コード例は [The spinelfs Ruby API](docs/ruby-api.md)（英語）、内部の処理の流れは[開発メモ](docs/development.md)を参照してください。
 
+[ClockFS](examples/clockfs/README.md) は spinelfs をパス依存で使うサンプルプロジェクトです。
+ファイルを開いた瞬間の UTC 時刻を保持する仕組みを、unspin の Alpine ゲストで試せます。
+
 ## ビルド
 
 検証にはホストのディレクトリを共有しない Lima VM を使いました。

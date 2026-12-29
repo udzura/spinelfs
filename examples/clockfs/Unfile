@@ -1,0 +1,10 @@
+# -*- mode: ruby -*-
+Unspin.configure do |config|
+  config.vm.name = "clockfs"
+  config.vm.persistent = false
+  config.vm.share "./build/guest", "/mnt/guest", readonly: true
+  config.vm.provision :shell, inline: <<~SH
+    apk add --no-network --repositories-file /dev/null /mnt/guest/*.apk
+    install -m 755 /mnt/guest/clockfs /usr/local/bin/clockfs
+  SH
+end

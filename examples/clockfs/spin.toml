@@ -1,0 +1,6 @@
+[package]
+name = "clockfs"
+version = "0.1.0"
+
+[dependencies]
+spinelfs = { path = "../.." }
