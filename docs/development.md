@@ -75,6 +75,8 @@ INT / TERM では停止通知用の `$stop` だけを閉じます。受信中に
 
 ## 今後の展望
 
+利用者向け API の設計案とコード例は [The spinelfs Ruby API](ruby-api.md)（英語）にまとめています。
+
 次の一歩として、読み取り専用のまま **3 個目のファイルを追加する実験** が考えられます。
 今は `Request#contents` が `HELLO` 以外に一律で `/world` の内容を返し、名前や inode の判定も `lookup`、`readdir`、`handle` に分散しています。
 まずファイル名・inode・内容を Ruby の 1 か所に集め、`shim.c` と受信ループを変えずに、一覧・属性・部分読みが一致することを確かめます。
