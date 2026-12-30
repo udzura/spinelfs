@@ -1,0 +1,13 @@
+#!/bin/sh
+set -eu
+[ "$#" -eq 1 ] || { echo "Usage: $0 VM_NAME" >&2; exit 2; }
+cd "$(dirname "$0")/.."
+
+ruby script/agent "$1" </dev/null &
+agent=$!
+trap 'kill "$agent" 2>/dev/null || :; wait "$agent" 2>/dev/null || :' EXIT
+trap 'exit 1' HUP INT TERM
+
+/opt/homebrew/bin/unspin exec --target "$1" -i -- sh -eu -s -- --agent < test/mount.sh
+wait "$agent"
+trap - EXIT

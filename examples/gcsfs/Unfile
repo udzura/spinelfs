@@ -1,0 +1,12 @@
+# -*- mode: ruby -*-
+Unspin.configure do |config|
+  config.vm.name = "gcsfs"
+  config.vm.persistent = false
+  config.vm.network :restricted
+  config.vm.forward guest: 8787, host: :auto
+  config.vm.share "./build/guest", "/mnt/guest", readonly: true
+  config.vm.provision :shell, inline: <<~'SH'
+    apk add --no-network --repositories-file /dev/null /mnt/guest/*.apk
+    install -m 755 /mnt/guest/gcsfsrb /usr/local/bin/gcsfsrb
+  SH
+end
