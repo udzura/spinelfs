@@ -60,6 +60,27 @@ done
 test "$(cat "$tmp/events")" = "true true true"
 test "$(cat "$mnt/tracked")" = sync
 
+mkdir "$mnt/dir"
+touch "$mnt/dir/empty"
+test -f "$mnt/dir/empty"
+rm "$mnt/dir/empty"
+echo held > "$mnt/dir/new"
+test "$(ls -1 "$mnt/dir")" = new
+if rmdir "$mnt/dir" 2>/dev/null; then
+  echo "removed a nonempty directory" >&2
+  exit 1
+fi
+mv "$mnt/dir/new" "$mnt/moved"
+rmdir "$mnt/dir"
+test ! -e "$mnt/dir"
+
+# Removing the last name must not invalidate an existing open.
+exec 3< "$mnt/moved"
+rm "$mnt/moved"
+test ! -e "$mnt/moved"
+test "$(cat <&3)" = held
+exec 3<&-
+
 fusermount3 -u "$mnt"
 wait "$pid"
 pid=

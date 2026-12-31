@@ -142,10 +142,10 @@ SPINEL_GC_STRESS=2 SPINEL_WORKERS=3 python3 test/integration.py
 ## 実装と寿命の管理
 
 - [Session](spinelfs/session.rb) が `fuse_session_new` のラッパー、`fuse_session_mount`、`fuse_session_fd` を順に呼びます。FD は `IO.for_fd(..., autoclose: false)` で監視し、`O_NONBLOCK` を設定します。`wait_readable(0.1)` で Spinel のスケジューラに待機を任せ、readable のときだけ `fuse_session_receive_buf` と `fuse_session_process_buf` を呼びます。`EAGAIN` と `EINTR` は再試行します。
-- [InodeTable と HandleTable](spinelfs/tables.rb) が[ノードとハンドル](spinelfs/model.rb)を保持します。inode 番号はマウント時にノードごとに割り当てます。`open` / `opendir` ごとに発行した ID を `fi->fh` に設定し、`release` / `releasedir` でハンドルを解放します。
+- [InodeTable と HandleTable](spinelfs/tables.rb) が[ノードとハンドル](spinelfs/model.rb)を保持します。inode 番号はノードの登録時に割り当てます。`open` / `opendir` ごとに発行した ID を `fi->fh` に設定し、`release` / `releasedir` でハンドルを解放します。
 - [fuse.rb](fuse.rb) が FFI 宣言、[shim.c](shim.c) がコールバック登録、構造体とバッファの操作を担当します。`fuse_session_loop` / `fuse_session_loop_mt` は使いません。コールバックは `process_buf` の呼び出し元で同期的に実行されます。`blocking: true` は呼び出した OS ワーカーを占有し、`offload: true` は通常の `ffi_callback` と併用できないため、どちらも使いません。
 - 受信側だけが `fuse_buf` を再利用します。名前は Spinel の `:str` コールバックがコピーし、`fi->flags`、`fi->fh`、サイズ、オフセットは値で渡します。Ruby の `SizedQueue` が [Request](request.rb) とその文字列を保持します。上限の 32 件に達すると、空きができるまで送信側が待ちます。
-- コールバックを越えて使う要求固有のポインタは `fuse_req_t` だけです。これは GC 管理外で、ワーカー 1 本が取り出し、`Request#take` を通して一度だけ応答します。応答が失敗しても再送しません。応答前の `SystemCallError` にはその errno、その他の `StandardError` には `EIO`、固定 inode の `forget` には `fuse_reply_none` を使います。
+- コールバックを越えて使う要求固有のポインタは `fuse_req_t` だけです。これは GC 管理外で、ワーカー 1 本が取り出し、`Request#take` を通して一度だけ応答します。応答が失敗しても再送しません。応答前の `SystemCallError` にはその errno、その他の `StandardError` には `EIO`、`forget` には `fuse_reply_none` を使います。
 - INT / TERM は専用の `Queue` を閉じて停止を通知します。FD 待機は最長 100 ms で停止を再確認します。受信終了後にジョブキューを閉じ、残りの応答と両スレッドの `join` を済ませ、残ったハンドルを解放してからアンマウントし、セッションを破棄します。
 
 ## 範囲と未検証事項
@@ -153,7 +153,8 @@ SPINEL_GC_STRESS=2 SPINEL_WORKERS=3 python3 test/integration.py
 64 ビット Linux、1 プロセス 1 セッションで動作します。既定は読み取り専用です。
 `SpinelFS.mount(root, at: path, read_only: false)` で書き込みを有効にできます。
 `SpinelFS::MemoryFile.new("hello")` は内容の上書き、追記、サイズ変更に対応します。
-動的な inode の寿命管理、個々のリクエストの割り込み、長時間ブロックする外部 I/O、他の ABI や libfuse バージョンでの動作は未検証です。
+`MemoryDirectory` 内ではファイルやディレクトリを作成・移動・削除できます。
+個々のリクエストの割り込み、長時間ブロックする外部 I/O、他の ABI や libfuse バージョンでの動作は未検証です。
 
 ## 参考
 

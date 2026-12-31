@@ -208,11 +208,13 @@ module SpinelFS
 
   class DirectoryHandle
     def initialize(directory)
-      @directory = directory
+      # Cookies index this open's snapshot, even across rename and unlink.
+      @entries = []
+      directory.readdir { |name, node| @entries << [name, node] }
     end
 
-    def readdir(&block)
-      @directory.readdir(&block)
+    def readdir
+      @entries.each { |name, node| yield name, node }
     end
 
     def close
@@ -225,3 +227,4 @@ module SpinelFS
 end
 
 require "spinelfs/writable"
+require "spinelfs/directory"

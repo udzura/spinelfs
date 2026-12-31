@@ -26,7 +26,7 @@ class TrackedFile < SpinelFS::MemoryFile
   end
 end
 
-root = SpinelFS::Directory.new
+root = SpinelFS::MemoryDirectory.new
 root["hello"] = SpinelFS::StringFile.new("hello\n")
 root["link"] = SpinelFS::Symlink.new("hello")
 root["dangling"] = SpinelFS::Symlink.new("missing")

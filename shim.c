@@ -93,9 +93,36 @@ static void release(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi)
     dispatch("release", req, ino, "", 0, 0, 0, (long)fi->fh, NULL);
 }
 
+static void create_cb(fuse_req_t req, fuse_ino_t parent, const char *name,
+                      mode_t mode, struct fuse_file_info *fi)
+{
+    dispatch("create", req, parent, name, fi->flags, mode & 0777, 0, 0, NULL);
+}
+
+static void mkdir_cb(fuse_req_t req, fuse_ino_t parent, const char *name, mode_t mode)
+{
+    dispatch("mkdir", req, parent, name, 0, mode & 01777, 0, 0, NULL);
+}
+
+static void unlink_cb(fuse_req_t req, fuse_ino_t parent, const char *name)
+{
+    dispatch("unlink", req, parent, name, 0, 0, 0, 0, NULL);
+}
+
+static void rmdir_cb(fuse_req_t req, fuse_ino_t parent, const char *name)
+{
+    dispatch("rmdir", req, parent, name, 0, 0, 0, 0, NULL);
+}
+
+static void rename_cb(fuse_req_t req, fuse_ino_t parent, const char *name,
+                      fuse_ino_t newparent, const char *newname, unsigned int flags)
+{
+    dispatch("rename", req, parent, name, flags, strlen(newname), newparent, 0, newname);
+}
+
 static void forget(fuse_req_t req, fuse_ino_t ino, uint64_t nlookup)
 {
-    dispatch("forget", req, ino, "", 0, 0, 0, 0, NULL);
+    dispatch("forget", req, ino, "", 0, nlookup, 0, 0, NULL);
 }
 
 void *sf_session_new(const char *options, dispatch_fn callback)
@@ -105,6 +132,8 @@ void *sf_session_new(const char *options, dispatch_fn callback)
         .opendir = opendir_cb, .readdir = readdir_cb, .releasedir = releasedir_cb,
         .open = open_cb, .read = read_cb, .write = write_cb, .setattr = setattr_cb,
         .flush = flush_cb, .fsync = fsync_cb, .release = release,
+        .create = create_cb, .mkdir = mkdir_cb, .unlink = unlink_cb,
+        .rmdir = rmdir_cb, .rename = rename_cb,
     };
     char *argv[] = { "spinelfs", "-o", (char *)options, NULL };
     struct fuse_args args = FUSE_ARGS_INIT(3, argv);
@@ -126,13 +155,17 @@ void sf_buf_free(struct fuse_buf *buf)
 }
 
 int sf_reply_stat(fuse_req_t req, int entry, long ino, int mode, int links,
-                  long size, int uid, int gid)
+                  long size, int uid, int gid, long created_fh)
 {
     struct fuse_entry_param e = {
         .ino = ino,
         .attr = { .st_ino = ino, .st_mode = mode, .st_nlink = links,
                   .st_size = size, .st_uid = uid, .st_gid = gid },
     };
+    if (created_fh) {
+        struct fuse_file_info fi = { .direct_io = 1, .fh = (uint64_t)created_fh };
+        return fuse_reply_create(req, &e, &fi);
+    }
     return entry ? fuse_reply_entry(req, &e) : fuse_reply_attr(req, &e.attr, 0);
 }
 

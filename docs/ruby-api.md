@@ -21,9 +21,8 @@ SpinelFS.mount(root, at: ARGV.fetch(0))
 ```
 
 SpinelFS supports one mount per process on 64-bit Linux. Build
-the directory tree before mounting it. Mounts are read-only by default. Mounting seals the directory entries.
-Names and inode numbers stay fixed for the session, but a file can produce
-different data on each open.
+the initial tree before mounting it. Mounts are read-only by default.
+Use `MemoryDirectory` to allow changes to names on a writable mount.
 
 ### Names belong to directories
 
@@ -215,21 +214,23 @@ Each `opendir` creates an instance of the single internal `DirectoryHandle`
 class. Applications implement directory behavior on `Directory` alone.
 
 ```text
-OPENDIR     Directory#opendir          -> DirectoryHandle
-READDIR     DirectoryHandle#readdir    -> Directory#readdir -> Directory#each_pair
+OPENDIR     Directory#opendir          -> snapshot Directory#readdir
+READDIR     DirectoryHandle#readdir    -> entries in this snapshot
 RELEASEDIR  DirectoryHandle#releasedir -> DirectoryHandle#close
 ```
 
 `Request` uses the supplied offset to resume enumeration, adds `.` and `..`,
-and packs only complete entries into the reply buffer. A future implementation
-could snapshot entries at `opendir` if the tree becomes mutable.
+and packs only complete entries into the reply buffer. A directory snapshot
+keeps its entries and their inode numbers stable through concurrent changes.
 
 ## How the library handles requests
 
 - **Session and inodes.** At mount time, the `Session` builds an [`InodeTable`](../spinelfs/tables.rb)
-  that assigns numbers by object identity and retains nodes until unmount.
+  that assigns increasing inode numbers by object identity.
   Inode 1 is the root. The sample assigns 2 and 3 to `hello` and `world`.
-  Fixed nodes survive `forget`, which still requires `fuse_reply_none`.
+  Successful entry and create replies increment lookup counts. A FORGET
+  drops its count. The last unlink removes the name immediately, but open
+  handles, snapshots and outstanding lookups keep the inode alive.
 - **Open handles.** One `HandleTable` retains both file and directory handles.
   [The C shim](../shim.c) returns each handle's integer ID in `fi->fh`.
   Subsequent reads and releases pass this ID by value through the
@@ -313,3 +314,30 @@ end
 - `Handle#release` calls `close` to free resources. The kernel cannot
   report a release error to the closing process. An interrupted OPEN
   or a session shutdown can also trigger cleanup.
+
+## Changing directory entries
+
+```ruby
+root = SpinelFS::Directory.new
+root["tmp"] = SpinelFS::MemoryDirectory.new(permissions: 0o755)
+SpinelFS.mount(root, at: ARGV.fetch(0), read_only: false)
+```
+
+The root keeps a fixed set of names. Inside `tmp`, callers can create,
+move and remove entries. New files are MemoryFile instances. New
+directories are MemoryDirectory instances. Override these methods on
+a MemoryDirectory subclass to customize behavior.
+
+| Callback | Result |
+| --- | --- |
+| `create(name, permissions, flags)` | A pair `[file, handle]` for one CREATE reply |
+| `mkdir(name, permissions)` | The new directory |
+| `unlink(name)` | The detached file or symlink |
+| `rmdir(name)` | The detached empty directory |
+| `rename(name, new_parent, new_name, flags)` | The displaced node, or nil |
+
+Rename accepts ordinary replacement and RENAME_NOREPLACE. The library
+serializes namespace changes and replies with the inode table. Use
+`[]=` to populate the initial tree. Once mounted, let the dispatcher call
+these methods so the table observes every change. File reads, writes,
+flushes, syncs and releases run outside the namespace lock.

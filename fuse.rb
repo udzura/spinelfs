@@ -15,7 +15,7 @@ module Fuse
   ffi_func :fuse_session_receive_buf, [:ptr, :ptr], :int
   ffi_func :fuse_session_process_buf, [:ptr, :ptr], :void
 
-  ffi_func :sf_reply_stat, [:ptr, :int, :long, :int, :int, :long, :int, :int], :int
+  ffi_func :sf_reply_stat, [:ptr, :int, :long, :int, :int, :long, :int, :int, :long], :int
   ffi_func :sf_reply_open, [:ptr, :int, :long], :int
   ffi_func :sf_add_direntry, [:ptr, :ptr, :size_t, :size_t, :str, :long, :int, :long], :size_t
   ffi_func :fuse_reply_buf, [:ptr, :str, :size_t], :int

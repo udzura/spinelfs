@@ -119,3 +119,28 @@ end
 raise unless replies == [0, 0, Errno::ENOSPC::Errno, 0, 0]
 raise unless sync.events == [:flush, :data, :all, :flush, :close]
 puts "Flush, fsync and release passed"
+
+# CREATE returns both an entry and a handle. A rejected reply contributes
+# neither a kernel lookup nor a live open. The name itself was already made.
+module Fuse
+  def self.sf_reply_stat(replies, entry, ino, mode, links, size, uid, gid, created_fh)
+    replies << [entry, ino, created_fh]
+    -Errno::ENOENT::Errno
+  end
+end
+
+root = SpinelFS::MemoryDirectory.new
+inodes = SpinelFS::InodeTable.new(root)
+handles = SpinelFS::HandleTable.new(inodes)
+replies = []
+request = SpinelFS::Request.new("create", replies, 1, "new", Fcntl::O_RDWR, 0o600, 0, 0)
+request.serve(inodes, handles, false)
+raise unless replies == [[1, 2, 1]] && root["new"].permissions == 0o600
+begin
+  handles.fetch(1)
+  raise "abandoned CREATE leaked a handle"
+rescue Errno::EBADF
+end
+inodes.unlink(1, "new")
+raise unless inodes[2].nil?
+puts "Interrupted create cleanup passed"
