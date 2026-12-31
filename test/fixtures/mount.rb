@@ -21,7 +21,7 @@ class VersionFile < SpinelFS::File
     SpinelFS::Stat.new(0o400, 2)
   end
 
-  def open
+  def open(flags)
     @version += 1
     VersionHandle.new(@version)
   end

@@ -1,5 +1,7 @@
 require "spinelfs/model"
 
+read_flags = SpinelFS::OpenFlags.new(Fcntl::O_RDONLY)
+
 class ZeroFile < SpinelFS::File
   attr_reader :size
 
@@ -33,7 +35,7 @@ rescue FrozenError
 end
 raise unless root.lookup("missing").nil? && root.lookup("etc").equal?(config)
 raise unless root.getattr.permissions == 0o555 && root.getattr.size == 0
-raise unless root["etc"]["version"].open.read(10, 0) == "0.1.0\n"
+raise unless root["etc"]["version"].open(read_flags).read(10, 0) == "0.1.0\n"
 first = root.opendir
 second = root.opendir
 raise if first.equal?(second)
@@ -44,9 +46,9 @@ first.releasedir
 second.releasedir
 
 raise unless zero.getattr.permissions == 0o444 && zero.getattr.size == 1024 * 1024 * 1024
-handle = zero.open
+handle = zero.open(read_flags)
 raise unless handle.is_a?(SpinelFS::DefaultHandle)
-raise if handle.equal?(zero.open)
+raise if handle.equal?(zero.open(read_flags))
 raise unless handle.read(10, zero.size - 3) == "\0\0\0"
 raise unless handle.read(1, zero.size) == ""
 handle.release
@@ -55,8 +57,8 @@ data = "あ\0b"
 file = SpinelFS::StringFile.new(data)
 raise unless file.stat.size == 5
 raise unless file.pread(2, 3) == "\0b"
-raise unless file.open.read(10, 4) == "b"
-raise unless file.open.read(1, 6) == ""
+raise unless file.open(read_flags).read(10, 4) == "b"
+raise unless file.open(read_flags).read(1, 6) == ""
 snapshot = SpinelFS::StringHandle.new(data)
 raise unless snapshot.read(1, 3) == "\0"
 raise unless snapshot.read(4, 5) == "" && snapshot.read(4, 6) == ""
@@ -70,7 +72,7 @@ class StatusFile < SpinelFS::File
     SpinelFS::Stat.new(0o400, @status.bytesize)
   end
 
-  def open
+  def open(flags)
     SnapshotHandle.new(@status)
   end
 end
@@ -95,10 +97,10 @@ end
 status = String.new("idle\n")
 file = StatusFile.new(status)
 raise unless file.getattr.permissions == 0o400 && file.getattr.size == 5
-first = file.open
+first = file.open(read_flags)
 raise unless first.read(2, 0) == "id"
 status.replace("busy\n")
-second = file.open
+second = file.open(read_flags)
 raise unless first.read(3, 2) == "le\n" && second.read(5, 0) == "busy\n"
 first.release
 raise unless first.closed && !second.closed

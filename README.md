@@ -27,7 +27,7 @@ SpinelFS.mount(root, at: ARGV.fetch(0))
 | `/world` | 3 | `0444` | `World from Spinel!\n` |
 
 独自のファイルは `SpinelFS::File` を継承し、`size` と `pread(length, offset)` を実装します。
-開くたびに異なる状態を持たせる場合は、`open` で専用の `Handle` を返します。
+開くたびに異なる状態を持たせる場合は、`open(flags)` で専用の `Handle` を返します。
 コード例は [The spinelfs Ruby API](docs/ruby-api.md)（英語）、内部の処理の流れは[開発メモ](docs/development.md)を参照してください。
 
 `root["latest"] = SpinelFS::Symlink.new("hello")` でシンボリックリンクも登録できます。
@@ -150,8 +150,9 @@ SPINEL_GC_STRESS=2 SPINEL_WORKERS=3 python3 test/integration.py
 
 ## 範囲と未検証事項
 
-64 ビット Linux、1 プロセス 1 セッション、固定 inode の読み取り専用 FS に限定しています。
-書き込みを伴う操作は `ro` マウントにより通常はカーネルで拒否されます。
+64 ビット Linux、1 プロセス 1 セッションで動作します。既定は読み取り専用です。
+`SpinelFS.mount(root, at: path, read_only: false)` で書き込みを有効にできます。
+`SpinelFS::MemoryFile.new("hello")` は内容の上書き、追記、サイズ変更に対応します。
 動的な inode の寿命管理、個々のリクエストの割り込み、長時間ブロックする外部 I/O、他の ABI や libfuse バージョンでの動作は未検証です。
 
 ## 参考

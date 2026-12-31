@@ -17,7 +17,7 @@ end
 class InterruptedOpen < SpinelFS::File
   attr_reader :handle
 
-  def open
+  def open(flags)
     @handle = InterruptedHandle.new
   end
 end
@@ -61,3 +61,30 @@ request = SpinelFS::Request.new("lookup", replies, 1, "bad", 0, 0, 0, 0)
 request.serve(inodes, handles)
 raise unless replies == [Errno::EIO::Errno]
 puts "Invalid attributes return EIO before consuming the request"
+
+module Fuse
+  def self.fuse_reply_write(replies, count)
+    replies << [:write, count]
+    0
+  end
+end
+
+class BadWriter < SpinelFS::Handle
+  def pwrite(data, offset)
+    data.bytesize + 1
+  end
+end
+
+root = SpinelFS::Directory.new
+root["data"] = SpinelFS::MemoryFile.new
+inodes = SpinelFS::InodeTable.new(root)
+id = handles.add(root["data"].open(SpinelFS::OpenFlags.new(Fcntl::O_RDWR)))
+bad = handles.add(BadWriter.new)
+replies = []
+SpinelFS::Request.new("write", replies, 2, "", 0, 2, 0, id, "no").serve(inodes, handles)
+SpinelFS::Request.new("write", replies, 2, "", 0, 2, 0, bad, "no").serve(inodes, handles, false)
+SpinelFS::Request.new("write", replies, 2, "", 0, 2, 1, id, "x\0").serve(inodes, handles, false)
+raise unless replies == [Errno::EROFS::Errno, Errno::EIO::Errno, [:write, 2]]
+raise unless root["data"].pread(3, 0) == "\0x\0"
+handles.close_all
+puts "Write replies and read-only guard passed"

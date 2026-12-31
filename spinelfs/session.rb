@@ -4,8 +4,15 @@ require "request"
 
 # Spinel's FFI trampoline calls a statically resolved method. Only one
 # receiver runs per process, and callbacks are synchronous with process_buf.
-def spinelfs_dispatch(op, req, ino, name, flags, size, offset, fh)
-  $spinelfs_jobs.push(SpinelFS::Request.new(op, req, ino, name, flags, size, offset, fh))
+def spinelfs_dispatch(op, req, ino, name, flags, size, offset, fh, bytes)
+  # WRITE bytes can contain NUL. Copy them before process_buf returns.
+  payload = ""
+  if op == "write" && size > 0
+    buffer = IO::Buffer.new(size)
+    Fuse.sf_copy_bytes(buffer, bytes, size)
+    payload = buffer.get_string(0, size)
+  end
+  $spinelfs_jobs.push(SpinelFS::Request.new(op, req, ino, name, flags, size, offset, fh, payload))
 end
 
 module SpinelFS
@@ -16,7 +23,8 @@ module SpinelFS
       $spinelfs_stop.closed?
     end
 
-    def initialize(root)
+    def initialize(root, read_only)
+      @read_only = read_only
       @inodes = InodeTable.new(root)
       @handles = HandleTable.new
     end
@@ -41,7 +49,7 @@ module SpinelFS
     def start_worker
       Thread.new do
         while (job = $spinelfs_jobs.pop)
-          job.serve(@inodes, @handles)
+          job.serve(@inodes, @handles, @read_only)
         end
       end
     end
@@ -93,7 +101,8 @@ module SpinelFS
     end
 
     def mount(path)
-      session = Fuse.sf_session_new("ro", method(:spinelfs_dispatch))
+      options = @read_only ? "ro" : "rw,default_permissions"
+      session = Fuse.sf_session_new(options, method(:spinelfs_dispatch))
       raise "cannot create FUSE session" if session == nil
       begin
         raise "cannot mount #{path}" unless Fuse.fuse_session_mount(session, path) == 0

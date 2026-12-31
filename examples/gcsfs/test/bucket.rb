@@ -1,6 +1,8 @@
 require "gcsfs"
 require "gcsfs/bucket"
 
+read_flags = SpinelFS::OpenFlags.new(Fcntl::O_RDONLY)
+
 class SampleBucket < GCSFS::Bucket
   attr_reader :requests
 
@@ -33,10 +35,10 @@ listing = bucket.requests[0][0]
 raise unless listing.start_with?("/storage/v1/b/demo/o?prefix=a%20b%2F&")
 raise unless bucket.requests[1] == ["#{listing}&pageToken=A%2B%2F%3D", nil, nil]
 raise unless root["empty"].is_a?(SpinelFS::Directory)
-raise unless root["zero"].open.read(1, 0) == ""
+raise unless root["zero"].open(read_flags).read(1, 0) == ""
 file = root["sub"].lookup("猫+#?")
 raise unless file.size == 5
-handle = file.open
+handle = file.open(read_flags)
 raise unless handle.read(0, 1) == "" && handle.read(1, 5) == "" && handle.read(1, 6) == ""
 raise unless bucket.requests.size == 2
 raise unless handle.read(10, 2) == "\0ab"
