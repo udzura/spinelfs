@@ -88,6 +88,10 @@ module SpinelFS
       register(child, ino)
     end
 
+    def mknod(ino, name, type, permissions, device = nil)
+      register(mutable(ino).mknod(name, type, permissions, device), ino)
+    end
+
     def link(ino, name, target_ino)
       node = self[target_ino]
       raise Errno::ENOENT unless node && links(target_ino) > 0

@@ -1,8 +1,10 @@
 module SpinelFS
   class Stat
-    attr_reader :permissions, :size, :type, :nlink
+    attr_reader :permissions, :size, :type, :nlink, :rdev_major, :rdev_minor
 
-    def initialize(permissions, size, type: :file, nlink: 1)
+    def initialize(permissions, size, type: :file, nlink: 1, rdev_major: 0, rdev_minor: 0)
+      @rdev_major = rdev_major
+      @rdev_minor = rdev_minor
       @nlink = nlink
       @type = type
       @permissions = permissions
@@ -265,4 +267,5 @@ module SpinelFS
 end
 
 require "spinelfs/writable"
+require "spinelfs/special"
 require "spinelfs/directory"

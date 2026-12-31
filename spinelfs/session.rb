@@ -101,7 +101,7 @@ module SpinelFS
     end
 
     def mount(path)
-      options = @read_only ? "ro" : "rw,default_permissions"
+      options = @read_only ? "ro,nodev,nosuid" : "rw,default_permissions,nodev,nosuid"
       session = Fuse.sf_session_new(options, method(:spinelfs_dispatch))
       raise "cannot create FUSE session" if session == nil
       begin

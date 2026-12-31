@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <errno.h>
 #include <string.h>
+#include <sys/sysmacros.h>
 
 _Static_assert(sizeof(long) == sizeof(fuse_ino_t) && sizeof(long) == sizeof(off_t),
                "spinelfs requires 64-bit Linux");
@@ -99,6 +100,13 @@ static void create_cb(fuse_req_t req, fuse_ino_t parent, const char *name,
     dispatch("create", req, parent, name, fi->flags, mode & 0777, 0, 0, NULL);
 }
 
+static void mknod_cb(fuse_req_t req, fuse_ino_t parent, const char *name,
+                     mode_t mode, dev_t device)
+{
+    dispatch("mknod", req, parent, name, mode & S_IFMT, mode & 0777,
+             major(device), minor(device), NULL);
+}
+
 static void mkdir_cb(fuse_req_t req, fuse_ino_t parent, const char *name, mode_t mode)
 {
     dispatch("mkdir", req, parent, name, 0, mode & 01777, 0, 0, NULL);
@@ -143,7 +151,7 @@ void *sf_session_new(const char *options, dispatch_fn callback)
         .opendir = opendir_cb, .readdir = readdir_cb, .releasedir = releasedir_cb,
         .open = open_cb, .read = read_cb, .write = write_cb, .setattr = setattr_cb,
         .flush = flush_cb, .fsync = fsync_cb, .release = release,
-        .create = create_cb, .mkdir = mkdir_cb, .unlink = unlink_cb,
+        .create = create_cb, .mkdir = mkdir_cb, .mknod = mknod_cb, .unlink = unlink_cb,
         .rmdir = rmdir_cb, .rename = rename_cb,
         .link = link_cb, .symlink = symlink_cb,
     };
@@ -167,12 +175,13 @@ void sf_buf_free(struct fuse_buf *buf)
 }
 
 int sf_reply_stat(fuse_req_t req, int entry, long ino, int mode, int links,
-                  long size, int uid, int gid, long created_fh)
+                  long size, int uid, int gid, long created_fh, int dev_major, int dev_minor)
 {
     struct fuse_entry_param e = {
         .ino = ino,
         .attr = { .st_ino = ino, .st_mode = mode, .st_nlink = links,
-                  .st_size = size, .st_uid = uid, .st_gid = gid },
+                  .st_size = size, .st_uid = uid, .st_gid = gid,
+                  .st_rdev = makedev(dev_major, dev_minor) },
     };
     if (created_fh) {
         struct fuse_file_info fi = { .direct_io = 1, .fh = (uint64_t)created_fh };
