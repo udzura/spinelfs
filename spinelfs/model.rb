@@ -89,6 +89,10 @@ module SpinelFS
     def truncate(size)
       raise Errno::EACCES
     end
+
+    def fsync(data_only: false)
+      raise Errno::EOPNOTSUPP
+    end
   end
 
   class Symlink < Node
@@ -151,6 +155,13 @@ module SpinelFS
       raise Errno::EOPNOTSUPP
     end
 
+    def flush
+    end
+
+    def fsync(data_only: false)
+      raise Errno::EOPNOTSUPP
+    end
+
     def close
     end
 
@@ -178,6 +189,10 @@ module SpinelFS
 
     def truncate(size)
       @file.truncate(size)
+    end
+
+    def fsync(data_only: false)
+      @file.fsync(data_only: data_only)
     end
   end
 

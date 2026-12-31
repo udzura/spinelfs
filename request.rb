@@ -149,6 +149,12 @@ module SpinelFS
         target = @fh == 0 ? node : handles.fetch(@fh)
         target.truncate(@offset)
         attributes(inodes, node, 0)
+      when "flush"
+        handles.fetch(@fh).flush
+        status(0)
+      when "fsync"
+        handles.fetch(@fh).fsync(data_only: @flags != 0)
+        status(0)
       when "release", "releasedir"
         handles.release(@fh)
         status(0)

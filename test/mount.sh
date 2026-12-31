@@ -11,9 +11,10 @@ cleanup() {
     kill "$pid" 2>/dev/null || :
     wait "$pid" 2>/dev/null || :
   fi
-  rm -f "$tmp/want"
+  rm -f "$tmp/want" "$tmp/events"
   rmdir "$mnt" "$tmp"
 }
+export SPINELFS_EVENTS=$tmp/events
 SPINEL_WORKERS=1 timeout -k 5 60 writable "$mnt" </dev/null &
 pid=$!
 trap cleanup EXIT
@@ -47,6 +48,17 @@ if (echo bad > "$mnt/hello") 2>/dev/null; then
   exit 1
 fi
 test "$(cat "$mnt/hello")" = hello
+
+# RELEASE may arrive after dd exits. Wait for the writing handle's close.
+printf sync | dd of="$mnt/tracked" conv=fsync
+tries=0
+until [ -s "$tmp/events" ]; do
+  tries=$((tries + 1))
+  [ "$tries" -lt 100 ] || { echo "missing close" >&2; exit 1; }
+  sleep 0.1
+done
+test "$(cat "$tmp/events")" = "true true true"
+test "$(cat "$mnt/tracked")" = sync
 
 fusermount3 -u "$mnt"
 wait "$pid"

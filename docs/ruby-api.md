@@ -284,3 +284,32 @@ without mounting, use `file.open(SpinelFS::OpenFlags.new(Fcntl::O_RDWR))`.
   returned handle before replying. A kernel may send a separate SETATTR.
 - DefaultHandle forwards all three methods to the file. Each write buffer
   is copied into a Ruby string before queueing the request.
+
+### Handle lifetime and synchronization
+
+```ruby
+class TrackedFile < SpinelFS::MemoryFile
+  def open(flags)
+    return super(flags) unless flags.writable?
+    TrackedHandle.new(self)
+  end
+end
+
+class TrackedHandle < SpinelFS::DefaultHandle
+  def pwrite(data, offset)
+    written = super(data, offset)
+    warn "wrote #{written} bytes at #{offset}"
+    written
+  end
+end
+```
+
+- `Handle#flush` can run more than once for a single open, or never.
+  It is a no-op by default. Raise an Errno exception to report delayed errors.
+- `Handle#fsync(data_only: false)` synchronizes the backing store.
+  `fdatasync` passes `data_only: true`. DefaultHandle delegates to the file.
+  MemoryFile already stores every write in memory. The base implementation
+  raises `Errno::EOPNOTSUPP` so a backend must opt into this guarantee.
+- `Handle#release` calls `close` to free resources. The kernel cannot
+  report a release error to the closing process. An interrupted OPEN
+  or a session shutdown can also trigger cleanup.
