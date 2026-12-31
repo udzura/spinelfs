@@ -1,8 +1,9 @@
 module SpinelFS
   class Stat
-    attr_reader :permissions, :size
+    attr_reader :permissions, :size, :type
 
-    def initialize(permissions, size)
+    def initialize(permissions, size, type: :file)
+      @type = type
       @permissions = permissions
       @size = size
     end
@@ -10,7 +11,7 @@ module SpinelFS
 
   class Node
     def stat
-      Stat.new(permissions, size)
+      Stat.new(permissions, size, type: type)
     end
 
     def getattr
@@ -19,6 +20,10 @@ module SpinelFS
   end
 
   class Directory < Node
+    def type
+      :directory
+    end
+
     def initialize
       @entries = {}
     end
@@ -61,12 +66,41 @@ module SpinelFS
   end
 
   class File < Node
+    def type
+      :file
+    end
+
     def permissions
       0o444
     end
 
     def open
       DefaultHandle.new(self)
+    end
+  end
+
+  class Symlink < Node
+    attr_reader :target
+
+    def initialize(target)
+      raise ArgumentError, "invalid symlink target" if target.empty? || target.include?("\0")
+      @target = target.dup.freeze
+    end
+
+    def type
+      :symlink
+    end
+
+    def permissions
+      0o777
+    end
+
+    def size
+      target.bytesize
+    end
+
+    def readlink
+      target
     end
   end
 

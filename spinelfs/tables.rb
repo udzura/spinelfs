@@ -15,8 +15,8 @@ module SpinelFS
     end
 
     def register(node, parent)
-      unless node.is_a?(Directory) || node.is_a?(File)
-        raise ArgumentError, "expected a Directory or File"
+      unless node.is_a?(Directory) || node.is_a?(File) || node.is_a?(Symlink)
+        raise ArgumentError, "expected a filesystem node"
       end
       raise ArgumentError, "duplicate node or cycle" if @numbers.key?(node.object_id)
 

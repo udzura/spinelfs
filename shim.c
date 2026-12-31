@@ -21,6 +21,11 @@ static void getattr(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi)
     dispatch("getattr", req, ino, "", 0, 0, 0, fi ? (long)fi->fh : 0);
 }
 
+static void readlink_cb(fuse_req_t req, fuse_ino_t ino)
+{
+    dispatch("readlink", req, ino, "", 0, 0, 0, 0);
+}
+
 static void opendir_cb(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi)
 {
     dispatch("opendir", req, ino, "", fi->flags, 0, 0, 0);
@@ -67,7 +72,7 @@ static void forget(fuse_req_t req, fuse_ino_t ino, uint64_t nlookup)
 void *sf_session_new(const char *options, dispatch_fn callback)
 {
     static const struct fuse_lowlevel_ops ops = {
-        .lookup = lookup, .getattr = getattr, .forget = forget,
+        .lookup = lookup, .getattr = getattr, .forget = forget, .readlink = readlink_cb,
         .opendir = opendir_cb, .readdir = readdir_cb, .releasedir = releasedir_cb,
         .open = open_cb, .read = read_cb, .write = write_cb,
         .release = release,

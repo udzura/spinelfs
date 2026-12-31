@@ -57,6 +57,19 @@ Two distinct file objects with identical contents have distinct inodes.
 Giving the *same* file object two names would express a hard link. The
 current implementation rejects repeated nodes and cycles at mount time.
 
+### Symbolic links
+
+```ruby
+root["latest"] = SpinelFS::Symlink.new("releases/current")
+root["latest"].readlink  # => "releases/current"
+```
+
+A symlink has its own inode. Linux resolves the target string relative to
+the directory containing the link, or from the process root for an absolute
+path. Dangling links are valid. Override `target` for a computed path. Both
+`size` and the default `readlink` use it. Node and stat objects expose
+`type` as `:file`, `:directory` or `:symlink`.
+
 ### Implement a file with positional reads
 
 For a file with no state specific to an open, implement `size` and `pread`.
@@ -244,5 +257,5 @@ The [table tests](../test/tables.rb) cover both kinds of release.
 
 The initial mount remains read-only. The proposed names for writable handles
 are `write` (delegating to `pwrite`), `flush` and `fsync`. Other future work
-includes dynamic inode lifetimes, symlinks and application-defined directory
+includes dynamic inode lifetimes and application-defined directory
 handles.

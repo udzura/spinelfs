@@ -157,3 +157,18 @@ custom = CustomHandle.new("hello")
 raise unless custom.read(2, 1) == "EL" && custom.pread(2, 1) == "el"
 raise unless custom.release == :released
 puts "Ruby object model passed"
+
+path = String.new("../写真")
+link = SpinelFS::Symlink.new(path)
+path.clear
+raise unless link.readlink == "../写真" && link.target.frozen?
+raise unless link.stat.size == link.target.bytesize && link.stat.permissions == 0o777
+raise unless link.stat.type == :symlink && root.stat.type == :directory && zero.stat.type == :file
+["", "a\0b"].each do |invalid|
+  begin
+    SpinelFS::Symlink.new(invalid)
+    raise "invalid target accepted"
+  rescue ArgumentError
+  end
+end
+puts "Symlink targets and node types passed"

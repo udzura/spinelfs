@@ -3,6 +3,8 @@ require "spinelfs/tables"
 
 module SpinelFS
   class Request
+    TYPE_BITS = { directory: 0o040000, file: 0o100000, symlink: 0o120000 }.freeze
+
     def initialize(op, req, ino, name, flags, size, offset, fh)
       @op = op
       @req = req
@@ -35,7 +37,7 @@ module SpinelFS
         raise Errno::EIO
       end
       ino = inodes.number(node)
-      mode = (node.is_a?(Directory) ? 0o040000 : 0o100000) | (stat.permissions & 0o7777)
+      mode = TYPE_BITS.fetch(node.type) | (stat.permissions & 0o7777)
       links = inodes.links(ino)
       Fuse.sf_reply_stat(take, entry, ino, mode, links, size, Process.uid, Process.gid)
     end
@@ -66,7 +68,7 @@ module SpinelFS
       yield ".", @ino, 0o040000
       yield "..", inodes.parent(@ino), 0o040000
       handle.readdir do |name, child|
-        yield name, inodes.number(child), child.is_a?(Directory) ? 0o040000 : 0o100000
+        yield name, inodes.number(child), TYPE_BITS.fetch(child.type)
       end
     end
 
@@ -104,6 +106,11 @@ module SpinelFS
         return status(Errno::ENOENT::Errno) unless child
         attributes(inodes, child, 1)
       when "getattr" then attributes(inodes, node, 0)
+      when "readlink"
+        return status(Errno::EINVAL::Errno) unless node.is_a?(Symlink)
+        target = node.readlink
+        raise Errno::EIO unless target.is_a?(String) && !target.empty? && !target.include?("\0")
+        Fuse.fuse_reply_readlink(take, target)
       when "opendir"
         return status(Errno::ENOTDIR::Errno) unless node.is_a?(Directory)
         open_handle(handles, node.opendir, 0)
