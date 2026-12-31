@@ -33,7 +33,12 @@ module SpinelFS
 
     def register(node, parent)
       raise ArgumentError, "expected a Node" unless node.is_a?(Node)
-      raise ArgumentError, "duplicate node or cycle" if @numbers.key?(node.object_id)
+      existing = @numbers[node.object_id]
+      if existing
+        raise ArgumentError, "duplicate directory or cycle" if node.is_a?(Directory)
+        @entries[existing].links += 1
+        return node
+      end
 
       @next_ino += 1
       ino = @next_ino
@@ -81,6 +86,16 @@ module SpinelFS
       child = mutable(ino).mkdir(name, permissions)
       child.seal!
       register(child, ino)
+    end
+
+    def link(ino, name, target_ino)
+      node = self[target_ino]
+      raise Errno::ENOENT unless node && links(target_ino) > 0
+      register(mutable(ino).link(name, node), ino)
+    end
+
+    def symlink(ino, target, name)
+      register(mutable(ino).symlink(target, name), ino)
     end
 
     def unlink(ino, name)

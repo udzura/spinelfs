@@ -7,7 +7,7 @@ require "request"
 def spinelfs_dispatch(op, req, ino, name, flags, size, offset, fh, bytes)
   # Variable-length payloads borrow the receive buffer only until return.
   payload = ""
-  if (op == "write" || op == "rename") && size > 0
+  if (op == "write" || op == "rename" || op == "symlink") && size > 0
     buffer = IO::Buffer.new(size)
     Fuse.sf_copy_bytes(buffer, bytes, size)
     payload = buffer.get_string(0, size)

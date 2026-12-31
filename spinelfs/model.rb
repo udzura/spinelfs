@@ -1,8 +1,9 @@
 module SpinelFS
   class Stat
-    attr_reader :permissions, :size, :type
+    attr_reader :permissions, :size, :type, :nlink
 
-    def initialize(permissions, size, type: :file)
+    def initialize(permissions, size, type: :file, nlink: 1)
+      @nlink = nlink
       @type = type
       @permissions = permissions
       @size = size
@@ -11,11 +12,23 @@ module SpinelFS
 
   class Node
     def stat
-      Stat.new(permissions, size, type: type)
+      Stat.new(permissions, size, type: type, nlink: nlink)
     end
 
     def getattr
       stat
+    end
+
+    # Count names in the Ruby tree even before mounting. The kernel's
+    # counts are scoped to its mount, including custom directory listings.
+    def nlink
+      @nlink || 0
+    end
+
+    protected
+
+    def change_links(delta)
+      @nlink = nlink + delta
     end
   end
 
@@ -26,6 +39,7 @@ module SpinelFS
 
     def initialize
       @entries = {}
+      @nlink = 2
     end
 
     def permissions
@@ -41,7 +55,7 @@ module SpinelFS
     end
 
     def []=(name, node)
-      @entries[name] = node
+      store_entry(name, node)
     end
 
     def seal!
@@ -62,6 +76,30 @@ module SpinelFS
 
     def opendir
       DirectoryHandle.new(self)
+    end
+
+    protected
+
+    def store_entry(name, node)
+      old = @entries[name]
+      @entries[name] = node
+      count_entry(old, -1) if old
+      count_entry(node, 1)
+      node
+    end
+
+    def remove_entry(name)
+      node = @entries.delete(name)
+      count_entry(node, -1)
+      node
+    end
+
+    def count_entry(node, delta)
+      if node.is_a?(Directory)
+        change_links(delta)
+      elsif node.is_a?(Node)
+        node.change_links(delta)
+      end
     end
   end
 

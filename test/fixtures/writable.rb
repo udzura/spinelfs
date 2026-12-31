@@ -28,6 +28,7 @@ end
 
 root = SpinelFS::MemoryDirectory.new
 root["hello"] = SpinelFS::StringFile.new("hello\n")
+root["alias"] = root["hello"]
 root["link"] = SpinelFS::Symlink.new("hello")
 root["dangling"] = SpinelFS::Symlink.new("missing")
 root["data"] = SpinelFS::MemoryFile.new("initial data", permissions: 0o644)

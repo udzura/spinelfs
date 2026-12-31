@@ -81,6 +81,21 @@ test ! -e "$mnt/moved"
 test "$(cat <&3)" = held
 exec 3<&-
 
+test "$(stat -c %i "$mnt/hello")" = "$(stat -c %i "$mnt/alias")"
+test "$(stat -c %h "$mnt/alias")" = 2
+ln "$file" "$mnt/hard"
+ln -s hard "$mnt/soft"
+test "$(readlink "$mnt/soft")" = hard
+test "$(stat -c %i "$file")" = "$(stat -c %i "$mnt/hard")"
+test "$(stat -c %h "$file")" = 2
+echo shared > "$mnt/soft"
+test "$(cat "$file")" = shared
+rm "$mnt/hard"
+test "$(stat -c %h "$file")" = 1
+test ! -e "$mnt/soft"
+test -L "$mnt/soft"
+rm "$mnt/soft"
+
 fusermount3 -u "$mnt"
 wait "$pid"
 pid=

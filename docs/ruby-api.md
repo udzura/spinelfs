@@ -53,8 +53,20 @@ the enumeration order stable across partial reads. A missing name returns
 `nil`. The library supplies `.` and `..`.
 
 Two distinct file objects with identical contents have distinct inodes.
-Giving the *same* file object two names would express a hard link. The
-current implementation rejects repeated nodes and cycles at mount time.
+Two names for the same non-directory object are hard links. Directory
+aliases and cycles are rejected at mount time.
+
+```ruby
+shared = SpinelFS::MemoryFile.new("hello")
+root["one"] = shared
+root["two"] = shared
+root["one"].equal?(root["two"])  # => true
+shared.stat.nlink                # => 2
+```
+
+The built-in directories count names in the Ruby tree before mounting.
+The kernel sees the count within this mount, including custom listings.
+Removing one name leaves all the others usable.
 
 ### Symbolic links
 
@@ -332,6 +344,8 @@ a MemoryDirectory subclass to customize behavior.
 | --- | --- |
 | `create(name, permissions, flags)` | A pair `[file, handle]` for one CREATE reply |
 | `mkdir(name, permissions)` | The new directory |
+| `link(name, node)` | The existing non-directory node |
+| `symlink(target, name)` | A new Symlink storing the target path |
 | `unlink(name)` | The detached file or symlink |
 | `rmdir(name)` | The detached empty directory |
 | `rename(name, new_parent, new_name, flags)` | The displaced node, or nil |
