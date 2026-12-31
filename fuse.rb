@@ -1,6 +1,8 @@
 module Fuse
   ffi_lib "fuse3"
-  ffi_callback :dispatch, [:str, :ptr, :long, :str, :int, :size_t, :long, :long], :void
+  ffi_callback :dispatch, [:str, :ptr, :long, :str, :int, :size_t, :long, :long, :ptr], :void
+  ffi_func :sf_copy_bytes, [:ptr, :ptr, :size_t], :void
+  ffi_func :fuse_reply_write, [:ptr, :size_t], :int
   ffi_func :sf_session_new, [:str, :dispatch], :ptr
   ffi_func :fuse_session_mount, [:ptr, :str], :int
   ffi_func :fuse_session_fd, [:ptr], :int

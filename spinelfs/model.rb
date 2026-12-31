@@ -74,8 +74,20 @@ module SpinelFS
       0o444
     end
 
-    def open
+    def open(flags)
       DefaultHandle.new(self)
+    end
+
+    def pwrite(data, offset)
+      raise Errno::EACCES
+    end
+
+    def append(data)
+      raise Errno::EOPNOTSUPP
+    end
+
+    def truncate(size)
+      raise Errno::EACCES
     end
   end
 
@@ -123,6 +135,22 @@ module SpinelFS
       pread(length, offset)
     end
 
+    def write(data, offset)
+      pwrite(data, offset)
+    end
+
+    def pwrite(data, offset)
+      raise Errno::EBADF
+    end
+
+    def append(data)
+      raise Errno::EOPNOTSUPP
+    end
+
+    def truncate(size)
+      raise Errno::EOPNOTSUPP
+    end
+
     def close
     end
 
@@ -138,6 +166,18 @@ module SpinelFS
 
     def pread(length, offset)
       @file.pread(length, offset)
+    end
+
+    def pwrite(data, offset)
+      @file.pwrite(data, offset)
+    end
+
+    def append(data)
+      @file.append(data)
+    end
+
+    def truncate(size)
+      @file.truncate(size)
     end
   end
 
@@ -168,3 +208,5 @@ module SpinelFS
     end
   end
 end
+
+require "spinelfs/writable"

@@ -3,70 +3,89 @@
 #define FUSE_USE_VERSION 35
 #include <fuse3/fuse_lowlevel.h>
 #include <stdlib.h>
+#include <errno.h>
+#include <string.h>
 
 _Static_assert(sizeof(long) == sizeof(fuse_ino_t) && sizeof(long) == sizeof(off_t),
                "spinelfs requires 64-bit Linux");
 
 typedef void (*dispatch_fn)(const char *, const void *, long, const char *,
-                            int, size_t, long, long);
+                            int, size_t, long, long, const void *);
 static dispatch_fn dispatch;
 
 static void lookup(fuse_req_t req, fuse_ino_t parent, const char *name)
 {
-    dispatch("lookup", req, parent, name, 0, 0, 0, 0);
+    dispatch("lookup", req, parent, name, 0, 0, 0, 0, NULL);
 }
 
 static void getattr(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi)
 {
-    dispatch("getattr", req, ino, "", 0, 0, 0, fi ? (long)fi->fh : 0);
+    dispatch("getattr", req, ino, "", 0, 0, 0, fi ? (long)fi->fh : 0, NULL);
 }
 
 static void readlink_cb(fuse_req_t req, fuse_ino_t ino)
 {
-    dispatch("readlink", req, ino, "", 0, 0, 0, 0);
+    dispatch("readlink", req, ino, "", 0, 0, 0, 0, NULL);
 }
 
 static void opendir_cb(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi)
 {
-    dispatch("opendir", req, ino, "", fi->flags, 0, 0, 0);
+    dispatch("opendir", req, ino, "", fi->flags, 0, 0, 0, NULL);
 }
 
 static void readdir_cb(fuse_req_t req, fuse_ino_t ino, size_t size, off_t off,
                        struct fuse_file_info *fi)
 {
-    dispatch("readdir", req, ino, "", 0, size, off, (long)fi->fh);
+    dispatch("readdir", req, ino, "", 0, size, off, (long)fi->fh, NULL);
 }
 
 static void releasedir_cb(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi)
 {
-    dispatch("releasedir", req, ino, "", 0, 0, 0, (long)fi->fh);
+    dispatch("releasedir", req, ino, "", 0, 0, 0, (long)fi->fh, NULL);
 }
 
 static void open_cb(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi)
 {
-    dispatch("open", req, ino, "", fi->flags, 0, 0, 0);
+    dispatch("open", req, ino, "", fi->flags, 0, 0, 0, NULL);
 }
 
 static void read_cb(fuse_req_t req, fuse_ino_t ino, size_t size, off_t off,
                     struct fuse_file_info *fi)
 {
-    dispatch("read", req, ino, "", 0, size, off, (long)fi->fh);
+    dispatch("read", req, ino, "", 0, size, off, (long)fi->fh, NULL);
 }
 
 static void write_cb(fuse_req_t req, fuse_ino_t ino, const char *data,
                      size_t size, off_t off, struct fuse_file_info *fi)
 {
-    dispatch("write", req, ino, "", 0, size, off, (long)fi->fh);
+    dispatch("write", req, ino, "", fi->flags, size, off, (long)fi->fh, data);
+}
+
+void sf_copy_bytes(void *dest, const void *source, size_t size)
+{
+    memcpy(dest, source, size);
+}
+
+static void setattr_cb(fuse_req_t req, fuse_ino_t ino, struct stat *attr,
+                       int mask, struct fuse_file_info *fi)
+{
+    if (!(mask & FUSE_SET_ATTR_SIZE) ||
+        (mask & (FUSE_SET_ATTR_MODE | FUSE_SET_ATTR_UID | FUSE_SET_ATTR_GID))) {
+        fuse_reply_err(req, EOPNOTSUPP);
+        return;
+    }
+    dispatch("setattr", req, ino, "", 0, 0, attr->st_size,
+             fi ? (long)fi->fh : 0, NULL);
 }
 
 static void release(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi)
 {
-    dispatch("release", req, ino, "", 0, 0, 0, (long)fi->fh);
+    dispatch("release", req, ino, "", 0, 0, 0, (long)fi->fh, NULL);
 }
 
 static void forget(fuse_req_t req, fuse_ino_t ino, uint64_t nlookup)
 {
-    dispatch("forget", req, ino, "", 0, 0, 0, 0);
+    dispatch("forget", req, ino, "", 0, 0, 0, 0, NULL);
 }
 
 void *sf_session_new(const char *options, dispatch_fn callback)
@@ -74,7 +93,7 @@ void *sf_session_new(const char *options, dispatch_fn callback)
     static const struct fuse_lowlevel_ops ops = {
         .lookup = lookup, .getattr = getattr, .forget = forget, .readlink = readlink_cb,
         .opendir = opendir_cb, .readdir = readdir_cb, .releasedir = releasedir_cb,
-        .open = open_cb, .read = read_cb, .write = write_cb,
+        .open = open_cb, .read = read_cb, .write = write_cb, .setattr = setattr_cb,
         .release = release,
     };
     char *argv[] = { "spinelfs", "-o", (char *)options, NULL };

@@ -11,7 +11,7 @@ module ClockFS
       @size = Time.at(0).utc.strftime(format).bytesize
     end
 
-    def open
+    def open(flags)
       SpinelFS::StringHandle.new(Time.now.utc.strftime(@format))
     end
   end

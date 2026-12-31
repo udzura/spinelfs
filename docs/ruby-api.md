@@ -1,6 +1,6 @@
 # The spinelfs Ruby API
 
-This document describes the read-only API and the boundary between
+This document describes the Ruby API and the boundary between
 [application objects](../spinelfs/model.rb) and the [FUSE session](../spinelfs/session.rb).
 See the [README](../README.md) for the Linux build and mount instructions.
 
@@ -20,8 +20,8 @@ root["world"] = SpinelFS::StringFile.new("World from Spinel!\n")
 SpinelFS.mount(root, at: ARGV.fetch(0))
 ```
 
-SpinelFS supports one read-only mount per process on 64-bit Linux. Build
-the directory tree before mounting it. Mounting seals the directory entries.
+SpinelFS supports one mount per process on 64-bit Linux. Build
+the directory tree before mounting it. Mounts are read-only by default. Mounting seals the directory entries.
 Names and inode numbers stay fixed for the session, but a file can produce
 different data on each open.
 
@@ -110,7 +110,7 @@ Several readers can open the same file. Each open can span many requests.
 | `Handle` | One open of that file, including any snapshot or open resource | From `open` to `release` |
 | `Request` (internal) | One operation, such as a single read | From dispatch to the reply attempt |
 
-By default, `File#open` creates a `DefaultHandle` whose `pread` calls the file's
+By default, `File#open(flags)` creates a `DefaultHandle` whose `pread` calls the file's
 `pread`. This is all `ZeroFile` needs. The library provides two `Handle`
 subclasses, `DefaultHandle` and `StringHandle`. Applications can define
 their own file handles from the first version.
@@ -131,7 +131,7 @@ class StatusFile < SpinelFS::File
     @status.bytesize
   end
 
-  def open
+  def open(flags)
     SnapshotHandle.new(@status)
   end
 end
@@ -155,11 +155,12 @@ include a complete example.
 ```ruby
 status = String.new("idle\n")
 file = StatusFile.new(status)
-first = file.open
+flags = SpinelFS::OpenFlags.new(Fcntl::O_RDONLY)
+first = file.open(flags)
 raise unless first.read(2, 0) == "id"
 
 status.replace("busy\n")
-second = file.open
+second = file.open(flags)
 raise unless first.read(3, 2) == "le\n"
 raise unless second.read(5, 0) == "busy\n"
 
@@ -185,7 +186,7 @@ handles C structures and sends replies.
 | `Directory` | `lookup(name)` | Return `self[name]`, a child node or `nil`. |
 | `Directory` | `opendir` | Create a fresh internal `DirectoryHandle`. |
 | `Directory` | `readdir` | Call `each_pair` and yield each name and child node. |
-| `File` | `open` | Create a fresh `DefaultHandle` for this file. |
+| `File` | `open(flags)` | Create a fresh `DefaultHandle` for this file. |
 | `Handle` | `read(length, offset)` | Call `pread(length, offset)`. |
 | `Handle` | `release` | Call `close`, which does nothing by default. |
 
@@ -253,9 +254,33 @@ to bypass the page cache. A [second filesystem](../test/fixtures/mount.rb)
 exercises independent opens, partial directory reads, and error handling.
 The [table tests](../test/tables.rb) cover both kinds of release.
 
-### Later extensions
+## Writing to existing files
 
-The initial mount remains read-only. The proposed names for writable handles
-are `write` (delegating to `pwrite`), `flush` and `fsync`. Other future work
-includes dynamic inode lifetimes and application-defined directory
-handles.
+```ruby
+root = SpinelFS::Directory.new
+root["memo"] = SpinelFS::MemoryFile.new("hello\n")
+root["about"] = SpinelFS::StringFile.new("Read only\n")
+SpinelFS.mount(root, at: ARGV.fetch(0), read_only: false)
+```
+
+Writable mounts use kernel permission checks. A directory may have a
+fixed set of names while some files inside it accept writes. MemoryFile
+defaults to 0644 and a 64 MiB limit per file, configurable with
+`permissions:` and `max_size:`. It zero-fills gaps and raises
+`Errno::EFBIG` before exceeding the limit. Data lives only in memory.
+
+`File#open(flags)` always receives an `OpenFlags` object. Query `readable?`,
+`writable?`, `append?`, `truncate?`, `nonblock?` or `to_i`. For example,
+a file can return different handles for readers and writers. To test
+without mounting, use `file.open(SpinelFS::OpenFlags.new(Fcntl::O_RDWR))`.
+
+- For positional writes, implement `pwrite(data, offset)` on the file or
+  handle. The default `Handle#write` forwards to it. Return the number
+  of bytes accepted or raise an Errno exception.
+- Appending calls `append(data)` using the current WRITE flags. Choose EOF
+  and write under one lock shared by all opens, as MemoryFile does.
+- Implement `truncate(size)` for size changes. SETATTR selects the handle
+  when supplied, otherwise the file. OPEN with O_TRUNC truncates the
+  returned handle before replying. A kernel may send a separate SETATTR.
+- DefaultHandle forwards all three methods to the file. Each write buffer
+  is copied into a Ruby string before queueing the request.

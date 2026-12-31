@@ -5,7 +5,7 @@ module SpinelFS
   class Request
     TYPE_BITS = { directory: 0o040000, file: 0o100000, symlink: 0o120000 }.freeze
 
-    def initialize(op, req, ino, name, flags, size, offset, fh)
+    def initialize(op, req, ino, name, flags, size, offset, fh, payload = "")
       @op = op
       @req = req
       @ino = ino
@@ -14,6 +14,7 @@ module SpinelFS
       @size = size
       @offset = offset
       @fh = fh
+      @payload = payload
       @replied = false
     end
 
@@ -42,10 +43,11 @@ module SpinelFS
       Fuse.sf_reply_stat(take, entry, ino, mode, links, size, Process.uid, Process.gid)
     end
 
-    def open_handle(handles, handle, direct_io)
+    def open_handle(handles, handle, direct_io, truncate = false)
       id = handles.add(handle)
       accepted = false
       begin
+        handle.truncate(0) if truncate
         result = Fuse.sf_reply_open(take, direct_io, id)
         accepted = result == 0
         result
@@ -62,6 +64,19 @@ module SpinelFS
       length = data.bytesize
       raise Errno::EIO if length > @size
       Fuse.fuse_reply_buf(take, data, length)
+    end
+
+    def write(handle)
+      raise Errno::EINVAL if @offset < 0
+      data = @payload
+      raise Errno::EIO unless data.bytesize == @size
+      count = if (@flags & Fcntl::O_APPEND) != 0
+        handle.append(data)
+      else
+        handle.write(data, @offset)
+      end
+      raise Errno::EIO unless count.is_a?(Integer) && count.between?(0, @size)
+      Fuse.fuse_reply_write(take, count)
     end
 
     def entries(inodes, handle)
@@ -91,7 +106,7 @@ module SpinelFS
       Fuse.fuse_reply_buf(take, data, used)
     end
 
-    def handle(inodes, handles)
+    def handle(inodes, handles, read_only)
       if @op == "forget"
         Fuse.fuse_reply_none(take)
         return 0
@@ -117,10 +132,23 @@ module SpinelFS
       when "readdir" then readdir(inodes, handles.fetch(@fh))
       when "open"
         return status(Errno::EISDIR::Errno) unless node.is_a?(File)
-        return status(Errno::EROFS::Errno) unless (@flags & Fcntl::O_ACCMODE) == Fcntl::O_RDONLY
-        open_handle(handles, node.open, 1) # direct_io bypasses the page cache
+        flags = OpenFlags.new(@flags)
+        if flags.writable? || flags.truncate?
+          raise Errno::EROFS if read_only
+          raise Errno::EACCES if (node.getattr.permissions & 0o222) == 0
+        end
+        open_handle(handles, node.open(flags), 1, flags.truncate?)
       when "read" then read(handles.fetch(@fh))
-      when "write" then status(Errno::EROFS::Errno)
+      when "write"
+        raise Errno::EROFS if read_only
+        write(handles.fetch(@fh))
+      when "setattr"
+        raise Errno::EROFS if read_only
+        raise Errno::EINVAL unless node.is_a?(File) && @offset >= 0
+        raise Errno::EACCES if (node.getattr.permissions & 0o222) == 0
+        target = @fh == 0 ? node : handles.fetch(@fh)
+        target.truncate(@offset)
+        attributes(inodes, node, 0)
       when "release", "releasedir"
         handles.release(@fh)
         status(0)
@@ -128,8 +156,8 @@ module SpinelFS
       end
     end
 
-    def serve(inodes, handles)
-      result = handle(inodes, handles)
+    def serve(inodes, handles, read_only = true)
+      result = handle(inodes, handles, read_only)
       warn "#{@op} reply failed: #{result}" if result < 0
     rescue SystemCallError => e
       status(e.errno || Errno::EIO::Errno) unless @replied
