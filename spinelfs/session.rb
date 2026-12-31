@@ -5,9 +5,9 @@ require "request"
 # Spinel's FFI trampoline calls a statically resolved method. Only one
 # receiver runs per process, and callbacks are synchronous with process_buf.
 def spinelfs_dispatch(op, req, ino, name, flags, size, offset, fh, bytes)
-  # WRITE bytes can contain NUL. Copy them before process_buf returns.
+  # Variable-length payloads borrow the receive buffer only until return.
   payload = ""
-  if op == "write" && size > 0
+  if (op == "write" || op == "rename") && size > 0
     buffer = IO::Buffer.new(size)
     Fuse.sf_copy_bytes(buffer, bytes, size)
     payload = buffer.get_string(0, size)
@@ -26,7 +26,7 @@ module SpinelFS
     def initialize(root, read_only)
       @read_only = read_only
       @inodes = InodeTable.new(root)
-      @handles = HandleTable.new
+      @handles = HandleTable.new(@inodes)
     end
 
     def receive(session, io)

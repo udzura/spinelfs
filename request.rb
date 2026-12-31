@@ -15,6 +15,7 @@ module SpinelFS
       @offset = offset
       @fh = fh
       @payload = payload
+      @abandoned = 0
       @replied = false
     end
 
@@ -29,7 +30,7 @@ module SpinelFS
       Fuse.fuse_reply_err(take, number)
     end
 
-    def attributes(inodes, node, entry)
+    def attributes(inodes, node, entry, created_fh = 0)
       stat = node.getattr
       # FFI conversion happens after take. Reject bad application values
       # while the request can still receive an error reply.
@@ -40,21 +41,25 @@ module SpinelFS
       ino = inodes.number(node)
       mode = TYPE_BITS.fetch(node.type) | (stat.permissions & 0o7777)
       links = inodes.links(ino)
-      Fuse.sf_reply_stat(take, entry, ino, mode, links, size, Process.uid, Process.gid)
+      result = Fuse.sf_reply_stat(take, entry, ino, mode, links, size, Process.uid, Process.gid, created_fh)
+      inodes.remember(ino) if result == 0 && entry == 1
+      result
     end
 
     def open_handle(handles, handle, direct_io, truncate = false)
-      id = handles.add(handle)
-      accepted = false
-      begin
-        handle.truncate(0) if truncate
-        result = Fuse.sf_reply_open(take, direct_io, id)
-        accepted = result == 0
-        result
-      ensure
-        # An interrupted open gets no subsequent RELEASE from the kernel.
-        handles.release(id) unless accepted
-      end
+      @abandoned = handles.add(handle, @ino)
+      handle.truncate(0) if truncate
+      result = Fuse.sf_reply_open(take, direct_io, @abandoned)
+      @abandoned = 0 if result == 0
+      result
+    end
+
+    def create(inodes, handles)
+      node, handle = inodes.create(@ino, @name, @size, OpenFlags.new(@flags))
+      @abandoned = handles.add(handle, inodes.number(node))
+      result = attributes(inodes, node, 1, @abandoned)
+      @abandoned = 0 if result == 0
+      result
     end
 
     def read(handle)
@@ -106,8 +111,36 @@ module SpinelFS
       Fuse.fuse_reply_buf(take, data, used)
     end
 
+    # File I/O and close may block. They use a pinned handle and never
+    # take the namespace lock while running application code.
     def handle(inodes, handles, read_only)
+      case @op
+      when "read" then read(handles.fetch(@fh))
+      when "write"
+        raise Errno::EROFS if read_only
+        write(handles.fetch(@fh))
+      when "flush"
+        handles.fetch(@fh).flush
+        status(0)
+      when "fsync"
+        handles.fetch(@fh).fsync(data_only: @flags != 0)
+        status(0)
+      when "release", "releasedir"
+        handles.release(@fh)
+        status(0)
+      else
+        begin
+          inodes.synchronize { namespace(inodes, handles, read_only) }
+        ensure
+          # No RELEASE follows a rejected OPEN or CREATE reply.
+          handles.release(@abandoned) unless @abandoned == 0
+        end
+      end
+    end
+
+    def namespace(inodes, handles, read_only)
       if @op == "forget"
+        inodes.forget(@ino, @size)
         Fuse.fuse_reply_none(take)
         return 0
       end
@@ -115,6 +148,24 @@ module SpinelFS
       return status(Errno::ENOENT::Errno) unless node
 
       case @op
+      when "create"
+        raise Errno::EROFS if read_only
+        create(inodes, handles)
+      when "mkdir"
+        raise Errno::EROFS if read_only
+        attributes(inodes, inodes.mkdir(@ino, @name, @size), 1)
+      when "unlink"
+        raise Errno::EROFS if read_only
+        inodes.unlink(@ino, @name)
+        status(0)
+      when "rmdir"
+        raise Errno::EROFS if read_only
+        inodes.rmdir(@ino, @name)
+        status(0)
+      when "rename"
+        raise Errno::EROFS if read_only
+        inodes.rename(@ino, @name, @offset, @payload, @flags)
+        status(0)
       when "lookup"
         return status(Errno::ENOTDIR::Errno) unless node.is_a?(Directory)
         child = node.lookup(@name)
@@ -138,10 +189,6 @@ module SpinelFS
           raise Errno::EACCES if (node.getattr.permissions & 0o222) == 0
         end
         open_handle(handles, node.open(flags), 1, flags.truncate?)
-      when "read" then read(handles.fetch(@fh))
-      when "write"
-        raise Errno::EROFS if read_only
-        write(handles.fetch(@fh))
       when "setattr"
         raise Errno::EROFS if read_only
         raise Errno::EINVAL unless node.is_a?(File) && @offset >= 0
@@ -149,15 +196,6 @@ module SpinelFS
         target = @fh == 0 ? node : handles.fetch(@fh)
         target.truncate(@offset)
         attributes(inodes, node, 0)
-      when "flush"
-        handles.fetch(@fh).flush
-        status(0)
-      when "fsync"
-        handles.fetch(@fh).fsync(data_only: @flags != 0)
-        status(0)
-      when "release", "releasedir"
-        handles.release(@fh)
-        status(0)
       else status(Errno::ENOSYS::Errno)
       end
     end
