@@ -3,7 +3,10 @@ require "spinelfs/tables"
 
 module SpinelFS
   class Request
-    TYPE_BITS = { directory: 0o040000, file: 0o100000, symlink: 0o120000 }.freeze
+    TYPE_BITS = {
+      fifo: 0o010000, character_device: 0o020000, directory: 0o040000,
+      block_device: 0o060000, file: 0o100000, symlink: 0o120000, socket: 0o140000
+    }.freeze
 
     def initialize(op, req, ino, name, flags, size, offset, fh, payload = "")
       @op = op
@@ -41,7 +44,14 @@ module SpinelFS
       ino = inodes.number(node)
       mode = TYPE_BITS.fetch(node.type) | (stat.permissions & 0o7777)
       links = inodes.links(ino)
-      result = Fuse.sf_reply_stat(take, entry, ino, mode, links, size, Process.uid, Process.gid, created_fh)
+      major = stat.rdev_major
+      minor = stat.rdev_minor
+      unless major.is_a?(Integer) && major.between?(0, 0xfff) &&
+             minor.is_a?(Integer) && minor.between?(0, 0xfffff)
+        raise Errno::EIO
+      end
+      result = Fuse.sf_reply_stat(take, entry, ino, mode, links, size,
+                                  Process.uid, Process.gid, created_fh, major, minor)
       inodes.remember(ino) if result == 0 && entry == 1
       result
     end
@@ -151,6 +161,11 @@ module SpinelFS
       when "create"
         raise Errno::EROFS if read_only
         create(inodes, handles)
+      when "mknod"
+        raise Errno::EROFS if read_only
+        type = TYPE_BITS.key(@flags)
+        device = [@offset, @fh] if type == :character_device || type == :block_device
+        attributes(inodes, inodes.mknod(@ino, @name, type, @size, device), 1)
       when "mkdir"
         raise Errno::EROFS if read_only
         attributes(inodes, inodes.mkdir(@ino, @name, @size), 1)

@@ -33,6 +33,24 @@ module SpinelFS
       store_entry(name, MemoryDirectory.new(permissions: permissions))
     end
 
+    def mknod(name, type, permissions, device = nil)
+      check_new_name(name)
+      node = case type
+             when :file then MemoryFile.new("", permissions: permissions)
+             when :fifo then FIFO.new(permissions: permissions)
+             when :socket then SocketNode.new(permissions: permissions)
+             when :character_device, :block_device
+               raise Errno::EINVAL unless device && device.size == 2
+               if type == :character_device
+                 CharacterDevice.new(major: device[0], minor: device[1], permissions: permissions)
+               else
+                 BlockDevice.new(major: device[0], minor: device[1], permissions: permissions)
+               end
+             else raise Errno::EINVAL
+             end
+      store_entry(name, node)
+    end
+
     def link(name, node)
       check_new_name(name)
       raise Errno::EPERM if node.is_a?(Directory)

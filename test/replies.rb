@@ -123,7 +123,7 @@ puts "Flush, fsync and release passed"
 # CREATE returns both an entry and a handle. A rejected reply contributes
 # neither a kernel lookup nor a live open. The name itself was already made.
 module Fuse
-  def self.sf_reply_stat(replies, entry, ino, mode, links, size, uid, gid, created_fh)
+  def self.sf_reply_stat(replies, entry, ino, mode, links, size, uid, gid, created_fh, major, minor)
     replies << [entry, ino, created_fh]
     -Errno::ENOENT::Errno
   end

@@ -79,7 +79,7 @@ A symlink has its own inode. Linux resolves the target string relative to
 the directory containing the link, or from the process root for an absolute
 path. Dangling links are valid. Override `target` for a computed path. Both
 `size` and the default `readlink` use it. Node and stat objects expose
-`type` as `:file`, `:directory` or `:symlink`.
+`type` as a symbol, including `:file`, `:directory` and `:symlink`.
 
 ### Implement a file with positional reads
 
@@ -355,3 +355,29 @@ serializes namespace changes and replies with the inode table. Use
 `[]=` to populate the initial tree. Once mounted, let the dispatcher call
 these methods so the table observes every change. File reads, writes,
 flushes, syncs and releases run outside the namespace lock.
+
+## FIFOs, sockets and devices
+
+```ruby
+root = SpinelFS::MemoryDirectory.new
+root["events"] = SpinelFS::FIFO.new(permissions: 0o600)
+root["socket"] = SpinelFS::SocketNode.new(permissions: 0o660)
+root["char"] = SpinelFS::CharacterDevice.new(major: 1, minor: 3)
+root["block"] = SpinelFS::BlockDevice.new(major: 8, minor: 0)
+```
+
+These are special inodes with zero size. The default mode is 0600.
+Their types are `:fifo`, `:socket`, `:character_device` and `:block_device`.
+Devices expose `major` and `minor` on the node, and `rdev_major` and
+`rdev_minor` on its stat. The mount explicitly uses `nodev,nosuid`.
+Device entries expose metadata only.
+
+On writable mounts the kernel can request
+`MemoryDirectory#mknod(name, type, permissions, device)`. The device
+argument is a pair of major and minor numbers for devices and nil
+otherwise. This method also accepts `:file` for regular files.
+
+Linux handles FIFO and Unix socket I/O itself. A predeclared socket
+node has no listening process. To start a server, bind a socket to a
+fresh name inside a writable MemoryDirectory. No Ruby file handle is
+involved in the data exchange.

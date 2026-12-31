@@ -39,6 +39,27 @@ SpinelFS.mount(root, at: ARGV.fetch(0))
 [GCSFS](examples/gcsfs/README.md) の `gcsfsrb` コマンドは公開 GCS バケットを匿名でマウントします。
 `File#pread` で必要な範囲だけを取得し、unspin ではホスト側の Ruby エージェントに TLS 通信を任せます。
 
+### 書き込みとリンク
+
+```ruby
+require "spinelfs"
+
+root = SpinelFS::MemoryDirectory.new
+root["memo"] = SpinelFS::MemoryFile.new("hello\n")
+root["copy"] = root["memo"]                 # 同じ inode を参照するハードリンク
+root["latest"] = SpinelFS::Symlink.new("memo")
+root["events"] = SpinelFS::FIFO.new
+
+SpinelFS.mount(root, at: ARGV.fetch(0), read_only: false)
+```
+
+`File#open(flags)` は読み取り時にも `SpinelFS::OpenFlags` を受け取ります。
+`flags.writable?` で書き込み用のハンドルを選べます。既存の引数なしの
+`def open` は `def open(flags)` に変更してください。
+[マウント用のテスト例](test/fixtures/writable.rb)にはカスタムハンドル、FIFO、
+UNIX ソケット、キャラクタデバイス、ブロックデバイスの例があります。
+デバイスは `nodev` でマウントし、種別とデバイス番号を公開します。
+
 ## ビルド
 
 検証にはホストのディレクトリを共有しない Lima VM を使いました。

@@ -15,7 +15,7 @@ cleanup() {
   rmdir "$mnt" "$tmp"
 }
 export SPINELFS_EVENTS=$tmp/events
-SPINEL_WORKERS=1 timeout -k 5 60 writable "$mnt" </dev/null &
+SPINEL_WORKERS=${SPINEL_WORKERS:-1} timeout -k 5 60 writable "$mnt" </dev/null &
 pid=$!
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
@@ -95,6 +95,44 @@ test "$(stat -c %h "$file")" = 1
 test ! -e "$mnt/soft"
 test -L "$mnt/soft"
 rm "$mnt/soft"
+
+# Inspect device metadata only. No device access or privileged mknod.
+test -p "$mnt/pipe"
+test -S "$mnt/socket"
+test -c "$mnt/char"
+test -b "$mnt/block"
+test "$(stat -c %a:%t:%T "$mnt/char")" = 600:1:3
+test "$(stat -c %a:%t:%T "$mnt/block")" = 600:8:0
+mkfifo "$mnt/new-pipe"
+test -p "$mnt/new-pipe"
+timeout 10 cat "$mnt/new-pipe" > "$tmp/want" &
+reader=$!
+timeout 10 sh -c 'echo message > "$1"' sh "$mnt/new-pipe"
+wait "$reader"
+test "$(cat "$tmp/want")" = message
+rm "$mnt/new-pipe"
+
+# The Python integration environment can also bind a fresh socket. The
+# predeclared socket above has a type and permissions but no listener.
+if command -v python3 >/dev/null 2>&1; then
+  timeout 10 python3 - "$mnt" <<'PY'
+import os
+import socket
+import stat
+import sys
+
+os.chdir(sys.argv[1])
+with socket.socket(socket.AF_UNIX) as server, socket.socket(socket.AF_UNIX) as client:
+    server.bind("live.sock")
+    assert stat.S_ISSOCK(os.stat("live.sock").st_mode)
+    server.listen(1)
+    client.connect("live.sock")
+    with server.accept()[0] as peer:
+        client.sendall(b"x")
+        assert peer.recv(1) == b"x"
+os.unlink("live.sock")
+PY
+fi
 
 fusermount3 -u "$mnt"
 wait "$pid"
