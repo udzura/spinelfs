@@ -35,7 +35,8 @@ invalid_tree(bad)
 bad = SpinelFS::Directory.new
 bad["one"] = a
 bad["two"] = a
-invalid_tree(bad)
+linked = SpinelFS::InodeTable.new(bad)
+raise unless linked.links(linked.number(a)) == 2
 child = SpinelFS::Directory.new
 bad = SpinelFS::Directory.new
 bad["child"] = child

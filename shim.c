@@ -120,6 +120,17 @@ static void rename_cb(fuse_req_t req, fuse_ino_t parent, const char *name,
     dispatch("rename", req, parent, name, flags, strlen(newname), newparent, 0, newname);
 }
 
+static void link_cb(fuse_req_t req, fuse_ino_t ino, fuse_ino_t parent, const char *name)
+{
+    dispatch("link", req, parent, name, 0, 0, ino, 0, NULL);
+}
+
+static void symlink_cb(fuse_req_t req, const char *target, fuse_ino_t parent,
+                       const char *name)
+{
+    dispatch("symlink", req, parent, name, 0, strlen(target), 0, 0, target);
+}
+
 static void forget(fuse_req_t req, fuse_ino_t ino, uint64_t nlookup)
 {
     dispatch("forget", req, ino, "", 0, nlookup, 0, 0, NULL);
@@ -134,6 +145,7 @@ void *sf_session_new(const char *options, dispatch_fn callback)
         .flush = flush_cb, .fsync = fsync_cb, .release = release,
         .create = create_cb, .mkdir = mkdir_cb, .unlink = unlink_cb,
         .rmdir = rmdir_cb, .rename = rename_cb,
+        .link = link_cb, .symlink = symlink_cb,
     };
     char *argv[] = { "spinelfs", "-o", (char *)options, NULL };
     struct fuse_args args = FUSE_ARGS_INIT(3, argv);

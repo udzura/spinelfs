@@ -24,20 +24,34 @@ module SpinelFS
       check_new_name(name)
       file = MemoryFile.new("", permissions: permissions)
       handle = file.open(flags)
-      @entries[name] = file
+      store_entry(name, file)
       [file, handle]
     end
 
     def mkdir(name, permissions = 0o755)
       check_new_name(name)
-      @entries[name] = MemoryDirectory.new(permissions: permissions)
+      store_entry(name, MemoryDirectory.new(permissions: permissions))
+    end
+
+    def link(name, node)
+      check_new_name(name)
+      raise Errno::EPERM if node.is_a?(Directory)
+      raise Errno::EINVAL unless node.is_a?(Node)
+      store_entry(name, node)
+    end
+
+    def symlink(target, name)
+      check_new_name(name)
+      raise Errno::ENOENT if target.empty?
+      raise Errno::EINVAL if target.include?("\0")
+      store_entry(name, Symlink.new(target))
     end
 
     def unlink(name)
       node = @entries[name]
       raise Errno::ENOENT unless node
       raise Errno::EISDIR if node.is_a?(Directory)
-      @entries.delete(name)
+      remove_entry(name)
     end
 
     def rmdir(name)
@@ -45,7 +59,7 @@ module SpinelFS
       raise Errno::ENOENT unless node
       raise Errno::ENOTDIR unless node.is_a?(Directory)
       node.readdir { raise Errno::ENOTEMPTY }
-      @entries.delete(name)
+      remove_entry(name)
     end
 
     # Validate both ends before mutating either. Return the displaced node.
@@ -68,14 +82,10 @@ module SpinelFS
       elsif target.is_a?(Directory)
         raise Errno::EISDIR
       end
-      new_parent.entries[new_name] = node
-      @entries.delete(name)
+      new_parent.store_entry(new_name, node)
+      remove_entry(name)
       target
     end
-
-    protected
-
-    attr_reader :entries
 
     private
 

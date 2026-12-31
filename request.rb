@@ -154,6 +154,12 @@ module SpinelFS
       when "mkdir"
         raise Errno::EROFS if read_only
         attributes(inodes, inodes.mkdir(@ino, @name, @size), 1)
+      when "link"
+        raise Errno::EROFS if read_only
+        attributes(inodes, inodes.link(@ino, @name, @offset), 1)
+      when "symlink"
+        raise Errno::EROFS if read_only
+        attributes(inodes, inodes.symlink(@ino, @payload, @name), 1)
       when "unlink"
         raise Errno::EROFS if read_only
         inodes.unlink(@ino, @name)
