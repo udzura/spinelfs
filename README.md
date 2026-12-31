@@ -33,6 +33,9 @@ SpinelFS.mount(root, at: ARGV.fetch(0))
 [ClockFS](examples/clockfs/README.md) は spinelfs をパス依存で使うサンプルプロジェクトです。
 ファイルを開いた瞬間の UTC 時刻を保持する仕組みを、unspin の Alpine ゲストで試せます。
 
+[GCSFS](examples/gcsfs/README.md) の `gcsfsrb` コマンドは公開 GCS バケットを匿名でマウントします。
+`File#pread` で必要な範囲だけを取得し、unspin ではホスト側の Ruby エージェントに TLS 通信を任せます。
+
 ## ビルド
 
 検証にはホストのディレクトリを共有しない Lima VM を使いました。

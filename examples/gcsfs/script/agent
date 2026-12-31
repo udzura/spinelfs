@@ -1,0 +1,67 @@
+#!/usr/bin/env ruby
+# Run on the host. The guest can only ask for a GCS listing or a bounded read.
+$LOAD_PATH.unshift(File.expand_path("..", __dir__))
+require "gcsfs/agent_bucket"
+require "timeout"
+
+def fetch(line)
+  op, name, *args = JSON.parse(line)
+  bucket = GCSFS::Bucket.new(name)
+  case op
+  when "list"
+    bucket.list_page(*args)
+  when "read"
+    key, generation, size, offset, count = args
+    raise "invalid generation" unless /\A[0-9]+\z/.match?(generation)
+    raise "invalid range" unless size.is_a?(Integer) && offset.is_a?(Integer) && count.is_a?(Integer) &&
+                                 offset >= 0 && count.between?(1, 8 * 1024 * 1024) && offset + count <= size
+    bucket.read(key, generation, size, offset, count)
+  else
+    raise "unknown GCS operation"
+  end
+end
+
+def reply(socket, line)
+  begin
+    data = fetch(line)
+  rescue Errno::EACCES, Errno::ENOENT, Errno::EAGAIN, Errno::ETIMEDOUT => e
+    return socket.puts(e.class.name.delete_prefix("Errno::"))
+  rescue StandardError => e
+    warn "GCS request failed: #{e.message}"
+    return socket.puts("EIO")
+  end
+  socket.write("#{data.bytesize}\n", data)
+end
+
+# unspin's forward can accept and immediately close until the guest listens.
+def connect(port)
+  Timeout.timeout(60) do
+    loop do
+      begin
+        socket = TCPSocket.new("127.0.0.1", port)
+        return socket if socket.wait_readable && !socket.eof?
+      rescue Errno::ECONNREFUSED, Errno::ECONNRESET
+      end
+      socket&.close
+      sleep 0.2
+    end
+  end
+end
+
+abort "usage: ruby script/agent VM_NAME" unless ARGV.size == 1
+Dir.chdir(File.expand_path("..", __dir__))
+vms = JSON.parse(IO.popen(%w[/opt/homebrew/bin/unspin ps --json], &:read))
+vm = vms.find { |entry| entry["name"] == ARGV.first && entry["state"] == "running" }
+abort "VM not running: #{ARGV.first}" unless vm
+port, = vm.fetch("ports").find { |_, guest| guest == GCSFS::AgentBucket::PORT }
+abort "no GCS forward, restart the VM with the gcsfs Unfile" unless port
+warn "Waiting for gcsfsrb --agent on #{vm['name']} (127.0.0.1:#{port})"
+socket = connect(port)
+begin
+  while (line = socket.gets(16 * 1024))
+    break unless line.end_with?("\n")
+    reply(socket, line)
+  end
+ensure
+  socket.close
+end
