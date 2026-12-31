@@ -53,6 +53,10 @@ module SpinelFS
       @lock.synchronize { @data.bytesize }
     end
 
+    # Writes have already reached the in-memory backing store.
+    def fsync(data_only: false)
+    end
+
     def pread(length, offset)
       raise Errno::EINVAL if length < 0 || offset < 0
       @lock.synchronize { @data.byteslice(offset, length) || "".b }

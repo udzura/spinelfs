@@ -78,6 +78,16 @@ static void setattr_cb(fuse_req_t req, fuse_ino_t ino, struct stat *attr,
              fi ? (long)fi->fh : 0, NULL);
 }
 
+static void flush_cb(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi)
+{
+    dispatch("flush", req, ino, "", 0, 0, 0, (long)fi->fh, NULL);
+}
+
+static void fsync_cb(fuse_req_t req, fuse_ino_t ino, int datasync, struct fuse_file_info *fi)
+{
+    dispatch("fsync", req, ino, "", datasync, 0, 0, (long)fi->fh, NULL);
+}
+
 static void release(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi)
 {
     dispatch("release", req, ino, "", 0, 0, 0, (long)fi->fh, NULL);
@@ -94,7 +104,7 @@ void *sf_session_new(const char *options, dispatch_fn callback)
         .lookup = lookup, .getattr = getattr, .forget = forget, .readlink = readlink_cb,
         .opendir = opendir_cb, .readdir = readdir_cb, .releasedir = releasedir_cb,
         .open = open_cb, .read = read_cb, .write = write_cb, .setattr = setattr_cb,
-        .release = release,
+        .flush = flush_cb, .fsync = fsync_cb, .release = release,
     };
     char *argv[] = { "spinelfs", "-o", (char *)options, NULL };
     struct fuse_args args = FUSE_ARGS_INIT(3, argv);

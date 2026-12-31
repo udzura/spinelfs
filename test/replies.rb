@@ -88,3 +88,34 @@ raise unless replies == [Errno::EROFS::Errno, Errno::EIO::Errno, [:write, 2]]
 raise unless root["data"].pread(3, 0) == "\0x\0"
 handles.close_all
 puts "Write replies and read-only guard passed"
+
+class SyncHandle < SpinelFS::Handle
+  attr_reader :events
+
+  def initialize
+    @events = []
+  end
+
+  def flush
+    @events << :flush
+  end
+
+  def fsync(data_only: false)
+    @events << (data_only ? :data : :all)
+    raise Errno::ENOSPC unless data_only
+  end
+
+  def close
+    @events << :close
+  end
+end
+
+sync = SyncHandle.new
+id = handles.add(sync)
+replies = []
+["flush", "fsync", "fsync", "flush", "release"].each_with_index do |op, i|
+  SpinelFS::Request.new(op, replies, 2, "", i == 1 ? 1 : 0, 0, 0, id).serve(inodes, handles, false)
+end
+raise unless replies == [0, 0, Errno::ENOSPC::Errno, 0, 0]
+raise unless sync.events == [:flush, :data, :all, :flush, :close]
+puts "Flush, fsync and release passed"
